@@ -3329,3 +3329,10 @@ body:has(.mobileTabBarPanel.open):has(.abMini:not(.muMini)) .muMini{bottom:206px
   .bookReaderModal .readerNav .ghost:disabled{opacity:.35}
   .bookReaderModal .readerNav>span{flex:1;text-align:center;font-size:13px;font-weight:800;color:var(--text-1)}
 }
+
+/* Modo leitura no celular: indicador da puxada pra próxima página */
+.bookPullHint{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:38;min-width:230px;max-width:calc(100% - 32px);overflow:hidden;padding:10px 16px;border-radius:999px;background:var(--bg-modal);border:1px solid var(--border);box-shadow:0 10px 30px #000a;color:var(--text-1);font-size:12.5px;font-weight:700;text-align:center;pointer-events:none}
+.bookPullHint i{position:absolute;left:0;top:0;bottom:0;background:color-mix(in srgb,var(--accent),transparent 72%);transition:width .06s linear}
+.bookPullHint span{position:relative}
+.bookPullHint.ready{border-color:var(--accent);color:var(--accent)}
+.bookPullHint.ready i{background:color-mix(in srgb,var(--accent),transparent 55%)}

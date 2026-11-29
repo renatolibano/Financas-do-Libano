@@ -4725,7 +4725,54 @@ function PdfReader({ book, onClose, onProgress, onNotesChange, onFavoritesChange
   // mín. 80px) e rápido (< 0,7s), sem texto selecionado, fora do modo de desenho/marca-texto e,
   // com zoom, só quando a página já está no limite do scroll lateral. Um simples toque não vira.
   const swipeRef = useRef(null);
-  swipeRef.current = { pageNum, navTo, highlightMode };
+  swipeRef.current = { pageNum, navTo, highlightMode, reflow, numPages };
+
+  // Modo leitura (estilo Kindle) no celular: ao chegar no fim do texto, puxar o dedo pra cima com um pouco mais de força
+  // (>= 18% da altura, mín. 110px) passa pra próxima página. O gesto só vale se o dedo já TOCOU com o texto no fim do rolar
+  // (não conta o embalo de uma rolagem), com um dedo, sem texto selecionado e fora do marca-texto.
+  const [pullHint, setPullHint] = useState(null); // null | 0..1 (progresso da puxada)
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    let st = null, last = -1;
+    const need = () => Math.max(110, el.clientHeight * 0.18);
+    const hint = (v) => { const q = v == null ? null : Math.round(v * 10) / 10; if (q === last) return; last = q; setPullHint(q); };
+    const onStart = (e) => {
+      st = null; hint(null);
+      const r = swipeRef.current;
+      if (!r.reflow || !isMobileReaderView() || e.touches.length !== 1 || r.highlightMode || !r.numPages || r.pageNum >= r.numPages) return;
+      if (e.target.closest?.("button,a,input,textarea,select,.pdfSelectionToolbar,.bookAiCard,.bookPreviewBar")) return;
+      if (!window.getSelection()?.isCollapsed) return;
+      if (el.scrollTop + el.clientHeight < el.scrollHeight - 2) return;
+      st = { x: e.touches[0].clientX, y: e.touches[0].clientY, p: 0 };
+    };
+    const onMove = (e) => {
+      if (!st) return;
+      if (e.touches.length !== 1) { st = null; hint(null); return; }
+      const dy = st.y - e.touches[0].clientY, dx = Math.abs(e.touches[0].clientX - st.x);
+      if (dy <= 0 || dx > dy || el.scrollTop + el.clientHeight < el.scrollHeight - 2) { st.p = 0; hint(null); return; }
+      st.p = Math.min(1, dy / need());
+      hint(dy > 12 ? st.p : null);
+    };
+    const onEnd = (e) => {
+      const s = st; st = null; hint(null);
+      if (!s || e.touches.length || s.p < 1) return;
+      if (!window.getSelection()?.isCollapsed) return;
+      const { pageNum: p, navTo: go } = swipeRef.current;
+      go(p + 1);
+    };
+    const onCancel = () => { st = null; hint(null); };
+    el.addEventListener("touchstart", onStart, { passive: true });
+    el.addEventListener("touchmove", onMove, { passive: true });
+    el.addEventListener("touchend", onEnd, { passive: true });
+    el.addEventListener("touchcancel", onCancel, { passive: true });
+    return () => {
+      el.removeEventListener("touchstart", onStart);
+      el.removeEventListener("touchmove", onMove);
+      el.removeEventListener("touchend", onEnd);
+      el.removeEventListener("touchcancel", onCancel);
+    };
+  }, []);
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -5271,6 +5318,12 @@ function PdfReader({ book, onClose, onProgress, onNotesChange, onFavoritesChange
 
         <div className="readerMain">
           {uiHidden && <button className="bookUiShow" title="Mostrar as barras" onClick={toggleUiHidden}><Eye size={16}/></button>}
+          {pullHint != null && (
+            <div className={"bookPullHint" + (pullHint >= 1 ? " ready" : "")} aria-hidden="true">
+              <i style={{ width: Math.round(pullHint * 100) + "%" }}/>
+              <span>{pullHint >= 1 ? `Solte para ir à página ${pageNum + 1}` : "Continue puxando para a próxima página"}</span>
+            </div>
+          )}
           {previewPage != null && (
             <div className="bookPreviewBar">
               <span>Visualizando a página {previewPage}</span>
