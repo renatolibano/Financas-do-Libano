@@ -5256,7 +5256,7 @@ function PdfReader({ book, onClose, onProgress, onNotesChange, onFavoritesChange
             </button>
           </div>
           <form className="pdfToolbarGroup pdfJumpForm" onSubmit={handleJump}>
-            <input type="number" min="1" max={numPages||undefined} placeholder={`Ir p/ página (1-${numPages||"?"})`} value={jumpValue} onChange={e=>setJumpValue(e.target.value)}/>
+            <input type="number" min="1" max={numPages||undefined} placeholder={`Página (1-${numPages||"?"})`} value={jumpValue} onChange={e=>setJumpValue(e.target.value)}/>
             <button type="submit" title="Ir para a página"><ArrowRight size={15}/></button>
           </form>
           <div className="pdfToolbarGroup">
