@@ -4852,6 +4852,35 @@ function PdfReader({ book, onClose, onProgress, onNotesChange, onFavoritesChange
     });
   };
 
+  // Texto atualmente selecionado dentro da página (PDF ou modo leitura), lido na hora.
+  const liveSelectionText = () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return "";
+    const root = reflow ? reflowRef.current : textLayerRef.current;
+    return root && root.contains(sel.anchorNode) ? sel.toString().trim() : "";
+  };
+  // No celular, depois do primeiro toque o usuário estende a seleção arrastando as alças nativas do sistema; isso não gera
+  // evento de toque na página, então o texto guardado ficava com só a palavra inicial. Acompanha a seleção enquanto ela muda.
+  useEffect(() => {
+    let t = 0;
+    const onSel = () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        const sel = window.getSelection();
+        if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+        const root = reflow ? reflowRef.current : textLayerRef.current;
+        if (!root || !root.contains(sel.anchorNode)) return;
+        const text = sel.toString().trim();
+        if (!text) return;
+        const rect = sel.getRangeAt(0).getBoundingClientRect();
+        if (!rect || (rect.width === 0 && rect.height === 0)) return;
+        setSelection(prev => (!prev || prev.text === text) ? prev : { text, top: rect.top, left: rect.left + rect.width / 2 });
+      }, 150);
+    };
+    document.addEventListener("selectionchange", onSel);
+    return () => { clearTimeout(t); document.removeEventListener("selectionchange", onSel); };
+  }, [reflow]);
+
   // ---- Citações: seleciona um trecho de texto real da página (não o
   // marca-texto à mão) e guarda como uma citação pesquisável na lista.
   const handleTextMouseUp = () => {
@@ -4875,7 +4904,7 @@ function PdfReader({ book, onClose, onProgress, onNotesChange, onFavoritesChange
   };
   const clearSelection = () => { window.getSelection()?.removeAllRanges(); setSelection(null); };
   const addFavoriteExcerpt = () => {
-    const text = selection?.text || window.getSelection()?.toString().trim();
+    const text = liveSelectionText() || selection?.text;
     if (!text) return;
     const entry = { id: crypto.randomUUID(), page: pageNum, text, createdAt: Date.now() };
     const next = [...favoriteExcerpts, entry];
@@ -4892,7 +4921,7 @@ function PdfReader({ book, onClose, onProgress, onNotesChange, onFavoritesChange
     setEditingExcerpt(null);
   };
   const appendToEditing = (replace) => {
-    const t = selection?.text;
+    const t = liveSelectionText() || selection?.text;
     if (!t) return;
     setEditingExcerpt(x => x && (replace
       ? { ...x, text: t, page: pageNum }
@@ -5077,7 +5106,7 @@ function PdfReader({ book, onClose, onProgress, onNotesChange, onFavoritesChange
   }, [pageNum, numPages, panel]);
 
   const askAi = async () => {
-    const text = selection?.text || window.getSelection()?.toString().trim();
+    const text = liveSelectionText() || selection?.text;
     if (!text) return;
     const token = ++aiTokenRef.current;
     clearSelection();
@@ -6949,6 +6978,31 @@ function StudyPdfReader({ pdfDoc, tempFile, onClose, onProgress, onNotesChange, 
     });
   };
 
+  const liveSelectionText = () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return "";
+    return textLayerRef.current && textLayerRef.current.contains(sel.anchorNode) ? sel.toString().trim() : "";
+  };
+  // Mantém o texto selecionado atualizado quando o usuário arrasta as alças nativas (celular) depois do primeiro toque.
+  useEffect(() => {
+    let t = 0;
+    const onSel = () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        const sel = window.getSelection();
+        if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+        if (!textLayerRef.current || !textLayerRef.current.contains(sel.anchorNode)) return;
+        const text = sel.toString().trim();
+        if (!text) return;
+        const rect = sel.getRangeAt(0).getBoundingClientRect();
+        if (!rect || (rect.width === 0 && rect.height === 0)) return;
+        setSelection(prev => (!prev || prev.text === text) ? prev : { text, top: rect.top, left: rect.left + rect.width / 2 });
+      }, 150);
+    };
+    document.addEventListener("selectionchange", onSel);
+    return () => { clearTimeout(t); document.removeEventListener("selectionchange", onSel); };
+  }, []);
+
   // Ferramentas de estudo: aparecem ao selecionar um trecho de texto no PDF
   const handleTextMouseUp = () => {
     const sel = window.getSelection();
@@ -6966,7 +7020,7 @@ function StudyPdfReader({ pdfDoc, tempFile, onClose, onProgress, onNotesChange, 
   };
 
   const createFlashcardFromSelection = () => {
-    const text = selection?.text || window.getSelection()?.toString().trim();
+    const text = liveSelectionText() || selection?.text;
     if (!text) return;
     const preview = text.length > 140 ? text.slice(0, 140) + "…" : text;
     const back = window.prompt(`Frente do flashcard:\n"${preview}"\n\nQual é a resposta / definição?`, "");
@@ -6976,7 +7030,7 @@ function StudyPdfReader({ pdfDoc, tempFile, onClose, onProgress, onNotesChange, 
   };
 
   const addFavoriteExcerpt = () => {
-    const text = selection?.text || window.getSelection()?.toString().trim();
+    const text = liveSelectionText() || selection?.text;
     if (!text) return;
     const entry = { id: crypto.randomUUID(), page: pageNum, text, createdAt: Date.now() };
     const next = [...favoriteExcerpts, entry];
