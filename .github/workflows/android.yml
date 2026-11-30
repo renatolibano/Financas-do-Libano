@@ -32,7 +32,12 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.${GITHUB_RUN_NUMBER}"; fi
           echo "name=$V" >> "$GITHUB_OUTPUT"
 
-      - run: npm ci
+      # onnxruntime-node (dependência do @huggingface/transformers) tenta baixar um binário de GPU/CUDA que dá 404.
+      # O app só usa o onnxruntime-web (no navegador/Android), então pulamos esse download.
+      - name: Instalar dependências
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+        run: npm ci
 
       - name: Aplicar versão no projeto
         run: npm version "${{ steps.ver.outputs.name }}" --no-git-tag-version --allow-same-version
