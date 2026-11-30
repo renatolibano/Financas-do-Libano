@@ -32,19 +32,39 @@ export function pageToParagraphsY(items) {
     })
     .filter((l) => l.text);
 
-  const paragraphs = []; // { text, y }: y = linha de base da 1ª linha (coordenada do PDF, cresce para cima)
-  let cur = [], curY = 0;
+  const paragraphs = []; // { text, y, h, n }: y = linha de base da 1ª linha (coordenada do PDF, cresce para cima); h = maior altura de fonte; n = nº de linhas
+  let cur = [], curY = 0, curH = 0;
   lines.forEach((l, i) => {
     const prev = lines[i - 1];
     if (prev && prev.y - l.y > Math.max(prev.h, l.h) * 1.8 && cur.length) {
-      paragraphs.push({ text: cur.join(" "), y: curY });
-      cur = [];
+      paragraphs.push({ text: cur.join(" "), y: curY, h: curH, n: cur.length });
+      cur = []; curH = 0;
     }
     if (!cur.length) curY = l.y;
     cur.push(l.text);
+    curH = Math.max(curH, l.h);
   });
-  if (cur.length) paragraphs.push({ text: cur.join(" "), y: curY });
+  if (cur.length) paragraphs.push({ text: cur.join(" "), y: curY, h: curH, n: cur.length });
   return paragraphs;
+}
+
+// Marca quais parágrafos são títulos/capítulos (modo Leitura). Devolve 0 (texto), 1 (título grande) ou 2 (subtítulo).
+// `hist` (Map altura→caracteres) acumula o tamanho de letra do livro inteiro para achar o corpo do texto.
+export function headingKinds(paras, hist) {
+  const key = (h) => Math.round((h || 0) * 2) / 2;
+  paras.forEach((p) => { if (p.h) hist.set(key(p.h), (hist.get(key(p.h)) || 0) + p.text.length); });
+  let body = 0, best = 0;
+  hist.forEach((chars, h) => { if (chars > best) { best = chars; body = h; } });
+  const WORDS = /^(pr[eé]f[aá]cio|pr[oó]logo|ep[ií]logo|introdu[cç][aã]o|conclus[aã]o|sum[aá]rio|agradecimentos|sobre o autor)$/i;
+  const NUM = /^(cap[ií]tulo|parte)\s+([0-9]{1,3}|[ivxlc]{1,6})\b/i;
+  return paras.map((p) => {
+    const t = p.text.trim();
+    if (t.length < 3) return 0;
+    if (t.length <= 30 && WORDS.test(t.replace(/[.:]+$/, ""))) return 1;
+    if (t.length <= 90 && NUM.test(t) && p.n <= 2) return 1;
+    if (body && p.h >= body * 1.22 && t.length <= 140 && p.n <= 3) return p.h >= body * 1.6 ? 1 : 2;
+    return 0;
+  });
 }
 
 export function pageToParagraphs(items) {

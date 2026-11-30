@@ -1,4 +1,5 @@
 import { supabase } from "./supabaseClient";
+import { cleanForDb } from "./cleanForDb";
 import { loadLocal, saveLocal } from "./storage";
 
 // Fila de alterações feitas sem internet: o app grava na tela e no cache na hora, e envia ao Supabase quando a conexão volta.
@@ -41,8 +42,8 @@ export async function flushOutbox(uid) {
       const op = q[0];
       let error = null;
       try {
-        if (op.kind === "insert") ({ error } = await supabase.from(op.table).insert(op.row));
-        else if (op.kind === "update") ({ error } = await supabase.from(op.table).update(op.patch).eq("id", op.id));
+        if (op.kind === "insert") ({ error } = await supabase.from(op.table).insert(cleanForDb(op.row)));
+        else if (op.kind === "update") ({ error } = await supabase.from(op.table).update(cleanForDb(op.patch)).eq("id", op.id));
         else if (op.kind === "delete") ({ error } = await supabase.from(op.table).delete().eq("id", op.id));
       } catch (e) { error = e; }
       if (error && isNetworkError(error)) break; // conexão caiu de novo: tenta depois, sem perder a fila

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { supabase, cloudConfigured } from "./supabaseClient";
+import { cleanForDb } from "./cleanForDb";
 import { loadLocal, saveLocal } from "./storage";
 import { useIdbPersistentState } from "./idbStorage";
 import { isOffline, isNetworkError, enqueue, newId } from "./offlineQueue";
@@ -127,6 +128,7 @@ export function useEntity(table, initialData, session, order = "asc", opts = {})
 
   const add = useCallback(
     async (row) => {
+      row = cleanForDb(row);
       if (cloud) {
         // Sem internet: grava na tela/cache agora e envia depois (fila offline, ver offlineQueue.js).
         const queueInsert = () => {
@@ -182,6 +184,7 @@ export function useEntity(table, initialData, session, order = "asc", opts = {})
 
   const update = useCallback(
     async (id, patch) => {
+      patch = cleanForDb(patch);
       if (cloud) {
         const applyLocal = () => {
           let merged = null;

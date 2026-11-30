@@ -2,7 +2,7 @@
 // os trechos citados e devolve Ranges prontos para o CSS Custom Highlight API.
 // Ignora espaços e hífens na comparação, pra casar mesmo quando a quebra de
 // linha/hifenização difere entre o PDF original e o modo leitura.
-const SKIP = /[\s\-\u00AD\u2010\u2011]/;
+const SKIP = /[\s\-\u00AD\u2010\u2011\u0000\u200B-\u200D\uFEFF]/;
 
 export function findExcerptRanges(root, texts) {
   if (!root || !texts.length) return [];
@@ -19,7 +19,7 @@ export function findExcerptRanges(root, texts) {
   }
   const ranges = [];
   texts.forEach((text) => {
-    const needle = text.replace(/[\s\-\u00AD\u2010\u2011]+/g, "");
+    const needle = text.replace(/[\s\-\u00AD\u2010\u2011\u0000\u200B-\u200D\uFEFF]+/g, "");
     if (!needle) return;
     const idx = flat.indexOf(needle);
     if (idx < 0) return;

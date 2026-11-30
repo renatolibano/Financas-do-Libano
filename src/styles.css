@@ -3336,3 +3336,16 @@ body:has(.mobileTabBarPanel.open):has(.abMini:not(.muMini)) .muMini{bottom:206px
 .bookPullHint span{position:relative}
 .bookPullHint.ready{border-color:var(--accent);color:var(--accent)}
 .bookPullHint.ready i{background:color-mix(in srgb,var(--accent),transparent 55%)}
+
+/* Modo leitura: títulos/capítulos e puxada pra voltar de página */
+.reflowPage p.reflowH{text-indent:0;text-align:center;font-weight:800;hyphens:manual;-webkit-hyphens:manual;line-height:1.25;page-break-after:avoid}
+.reflowPage p.reflowH1{font-size:1.55em;margin:1.7em 0 1em}
+.reflowPage p.reflowH2{font-size:1.2em;margin:1.3em 0 .6em}
+.bookPullHint.prev{bottom:auto;top:16px}
+@media (max-width:760px){
+  .bookReaderModal .readerBody{overscroll-behavior-y:contain}
+}
+
+/* Modo leitura, "Estilo livro": recuo na 1ª linha e sem espaço entre parágrafos (o 1º após título/figura não recua) */
+.reflowPage.reflowPara-indent p:not(.reflowH){margin:0;text-indent:1.5em}
+.reflowPage.reflowPara-indent .reflowH + p,.reflowPage.reflowPara-indent img.reflowImg + p{text-indent:0}

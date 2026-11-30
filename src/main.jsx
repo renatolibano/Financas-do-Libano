@@ -54,7 +54,7 @@ import { parseRoute, buildPath } from "./lib/router";
 import { useCachedImageUrl, clearAllImageCache } from "./lib/imageCache";
 import { pdfjsLib, pdfWasmUrl } from "./lib/pdf";
 import { downloadNotePdf, downloadAllNotesPdf } from "./lib/notesPdf";
-import { pdfFileToNote, pageToParagraphs, pageToParagraphsY } from "./lib/pdfToNote";
+import { pdfFileToNote, pageToParagraphs, pageToParagraphsY, headingKinds } from "./lib/pdfToNote";
 import { pageImagesForReflow } from "./lib/pdfReflowImages";
 // Tipos aceitos ao importar notas (extensões + tipos MIME, para o seletor de arquivos do Android também mostrá-los).
 const NOTE_IMPORT_ACCEPT = ".pdf,.txt,.md,.markdown,.docx,.odt,.rtf,.html,.htm,.tex,application/pdf,text/plain,text/markdown,text/html,application/rtf,text/rtf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.oasis.opendocument.text,application/x-tex";
@@ -4301,6 +4301,10 @@ function PdfReader({ book, onClose, onProgress, onNotesChange, onFavoritesChange
   const [rf, setRf] = usePersistentState("bookReflowPrefs", { size: 20, lh: 1.7, width: 640, font: "serif", align: "justify", theme: "sepia" });
   const [rfOpen, setRfOpen] = useState(false);
   const [reflowParas, setReflowParas] = useState(null); // null = carregando
+  const [reflowKinds, setReflowKinds] = useState([]); // 0 texto, 1 título, 2 subtítulo (por parágrafo)
+  const reflowSizeHist = useRef(new Map()); // tamanhos de letra do livro (acha o corpo do texto p/ detectar títulos)
+  const wantEndRef = useRef(0);              // nº da página que deve abrir no FIM do texto (ao voltar puxando pra baixo)
+  const rfAnchorRef = useRef(null);          // parágrafo visível antes de mudar tamanho/fonte (mantém o lugar na leitura)
   const [reflowImgs, setReflowImgs] = useState([]); // imagens da página [{src, w, h, after}] — "after" = índice do parágrafo que vem antes (-1 = no topo)
   const reflowRef = useRef(null);
   const reflowCache = useRef(new Map()); // página -> { paras, ys }
@@ -4324,7 +4328,19 @@ function PdfReader({ book, onClose, onProgress, onNotesChange, onFavoritesChange
   const [uiHidden, setUiHidden] = useState(() => isMobileReaderView() ? true : !!loadLocal("bookReaderUiHidden", false));
   const [containerW, setContainerW] = useState(0);
   const [editingExcerpt, setEditingExcerpt] = useState(null); // {id, text}
-  const setRfKey = (k, v) => setRf(p => ({ ...p, [k]: v }));
+  const setRfKey = (k, v) => {
+    // guarda o parágrafo que está no topo da tela e a fração já lida dele, pra voltar nele depois de reflowar o texto
+    const el = containerRef.current, root = reflowRef.current;
+    rfAnchorRef.current = null;
+    if (el && root) {
+      const top = el.getBoundingClientRect().top;
+      for (let i = 0; i < root.children.length; i++) {
+        const r = root.children[i].getBoundingClientRect();
+        if (r.bottom > top + 4) { rfAnchorRef.current = { i, f: Math.max(0, Math.min(1, (top - r.top) / Math.max(1, r.height))) }; break; }
+      }
+    }
+    setRf(p => ({ ...p, [k]: v }));
+  };
 
   const [panel, setPanel] = useState(null); // null | "notas" | "busca" | "marcadores" | "sumario" | "audios" | "prints"
   const [searchQuery, setSearchQuery] = useState("");
@@ -4458,37 +4474,63 @@ function PdfReader({ book, onClose, onProgress, onNotesChange, onFavoritesChange
     const cached = reflowCache.current.get(pageNum);
     const imgCached = reflowImgCache.current.get(pageNum);
     setReflowImgs(imgCached || []);
-    // Imagens da página (figuras do livro), posicionadas entre os parágrafos pela altura em que aparecem no PDF.
-    const loadImgs = async (page, ys) => {
-      if (imgCached) return;
-      try {
-        const imgs = await pageImagesForReflow(page);
-        const placed = imgs.map(im => ({ ...im, after: ys.filter(y => y > im.yTop - 2).length - 1 }));
-        reflowImgCache.current.set(pageNum, placed);
-        if (active) setReflowImgs(placed);
-      } catch (e) { /* sem imagens: o texto continua normal */ }
+    // Texto da página n em parágrafos (+ marca de título), guardado no cache. Também usado pra preparar a página seguinte.
+    const getText = async (n) => {
+      const hit = reflowCache.current.get(n);
+      if (hit) return hit;
+      const page = await pdf.getPage(n);
+      const tc = await page.getTextContent();
+      // junta palavras hifenizadas na quebra de linha ("harmo- niosamente")
+      const py = pageToParagraphsY(tc.items).map(p => ({ ...p, text: p.text.replace(/(\p{L})-\s(\p{Ll})/gu, "$1$2") }));
+      let kinds = [];
+      try { kinds = headingKinds(py, reflowSizeHist.current); } catch (e) { kinds = py.map(() => 0); }
+      const entry = { paras: py.map(p => p.text), ys: py.map(p => p.y), kinds };
+      reflowCache.current.set(n, entry);
+      return entry;
     };
-    if (cached) {
-      setReflowParas(cached.paras);
-      if (!imgCached) (async () => { try { await loadImgs(await pdf.getPage(pageNum), cached.ys); } catch (e) {} })();
-    } else {
-      setReflowParas(null);
-      (async () => {
-        try {
-          const page = await pdf.getPage(pageNum);
-          const tc = await page.getTextContent();
-          // junta palavras hifenizadas na quebra de linha ("harmo- niosamente")
-          const py = pageToParagraphsY(tc.items).map(p => ({ ...p, text: p.text.replace(/(\p{L})-\s(\p{Ll})/gu, "$1$2") }));
-          const paras = py.map(p => p.text), ys = py.map(p => p.y);
-          reflowCache.current.set(pageNum, { paras, ys });
-          if (active) setReflowParas(paras);
-          await loadImgs(page, ys);
-        } catch (e) { if (active) setReflowParas([]); }
-      })();
-    }
+    // Imagens da página (figuras do livro), posicionadas entre os parágrafos pela altura em que aparecem no PDF.
+    const getImgs = async (n, ys) => {
+      const hit = reflowImgCache.current.get(n);
+      if (hit) return hit;
+      const imgs = await pageImagesForReflow(await pdf.getPage(n));
+      const placed = imgs.map(im => ({ ...im, after: ys.filter(y => y > im.yTop - 2).length - 1 }));
+      reflowImgCache.current.set(n, placed);
+      return placed;
+    };
+    if (cached) { setReflowKinds(cached.kinds || []); setReflowParas(cached.paras); }
+    else { setReflowKinds([]); setReflowParas(null); }
+    (async () => {
+      let entry;
+      try {
+        entry = cached || await getText(pageNum);
+        if (!active) return;
+        if (!cached) { setReflowKinds(entry.kinds); setReflowParas(entry.paras); }
+      } catch (e) { if (active) { setReflowKinds([]); setReflowParas([]); } return; }
+      try { const placed = await getImgs(pageNum, entry.ys); if (active) setReflowImgs(placed); } catch (e) { /* sem imagens: o texto continua normal */ }
+      // Prepara a próxima página em segundo plano pra troca ser instantânea (texto e figuras).
+      if (active && pageNum < pdf.numPages) {
+        try { const nx = await getText(pageNum + 1); if (active) await getImgs(pageNum + 1, nx.ys); } catch (e) { /* tenta de novo ao abrir */ }
+      }
+    })();
     if (containerRef.current) containerRef.current.scrollTop = 0;
     return () => { active = false; };
   }, [pdf, pageNum, reflow]);
+
+  // Ao voltar de página puxando pra baixo, abre no FIM do texto (e acompanha as figuras que chegam depois).
+  useEffect(() => {
+    const el = containerRef.current;
+    if (el && reflow && wantEndRef.current === pageNum && reflowParas && reflowParas.length) el.scrollTop = el.scrollHeight;
+  }, [reflowParas, reflowImgs, pageNum, reflow]);
+
+  // Mudou tamanho/fonte/margens: volta para o mesmo ponto do texto (não pro mesmo pixel).
+  useLayoutEffect(() => {
+    const a = rfAnchorRef.current;
+    rfAnchorRef.current = null;
+    const el = containerRef.current, root = reflowRef.current;
+    if (!a || !el || !root || !root.children[a.i]) return;
+    const r = root.children[a.i].getBoundingClientRect();
+    el.scrollTop += (r.top - el.getBoundingClientRect().top) + a.f * r.height;
+  }, [rf]);
 
   // Reajusta a página à largura quando a área de leitura muda bastante (ex.: ao
   // ocultar/mostrar as barras ou abrir um painel).
@@ -4727,39 +4769,49 @@ function PdfReader({ book, onClose, onProgress, onNotesChange, onFavoritesChange
   const swipeRef = useRef(null);
   swipeRef.current = { pageNum, navTo, highlightMode, reflow, numPages };
 
-  // Modo leitura (estilo Kindle) no celular: ao chegar no fim do texto, puxar o dedo pra cima com um pouco mais de força
-  // (>= 18% da altura, mín. 110px) passa pra próxima página. O gesto só vale se o dedo já TOCOU com o texto no fim do rolar
-  // (não conta o embalo de uma rolagem), com um dedo, sem texto selecionado e fora do marca-texto.
-  const [pullHint, setPullHint] = useState(null); // null | 0..1 (progresso da puxada)
+  // Modo leitura (estilo Kindle) no celular: com o texto no fim, puxar o dedo pra cima passa pra próxima página; com o texto no topo,
+  // puxar pra baixo volta à anterior (abrindo no fim dela). Exige um pouco mais de força que rolar (>= 18% da altura, mín. 110px).
+  // Só vale se o dedo já TOCOU com o texto no limite (não conta o embalo de uma rolagem), com um dedo, sem texto selecionado e
+  // fora do marca-texto.
+  const [pullHint, setPullHint] = useState(null); // null | { p: 0..1, dir: "next" | "prev" }
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    let st = null, last = -1;
+    let st = null, last = "";
     const need = () => Math.max(110, el.clientHeight * 0.18);
-    const hint = (v) => { const q = v == null ? null : Math.round(v * 10) / 10; if (q === last) return; last = q; setPullHint(q); };
+    const hint = (v) => { const q = v ? v.dir + Math.round(v.p * 10) : ""; if (q === last) return; last = q; setPullHint(v ? { p: Math.round(v.p * 10) / 10, dir: v.dir } : null); };
+    const atBottom = () => el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
+    const atTop = () => el.scrollTop <= 2;
     const onStart = (e) => {
       st = null; hint(null);
+      wantEndRef.current = 0; // tocou na tela: para de grudar no fim da página
       const r = swipeRef.current;
-      if (!r.reflow || !isMobileReaderView() || e.touches.length !== 1 || r.highlightMode || !r.numPages || r.pageNum >= r.numPages) return;
+      if (!r.reflow || !isMobileReaderView() || e.touches.length !== 1 || r.highlightMode || !r.numPages) return;
       if (e.target.closest?.("button,a,input,textarea,select,.pdfSelectionToolbar,.bookAiCard,.bookPreviewBar")) return;
       if (!window.getSelection()?.isCollapsed) return;
-      if (el.scrollTop + el.clientHeight < el.scrollHeight - 2) return;
-      st = { x: e.touches[0].clientX, y: e.touches[0].clientY, p: 0 };
+      const canNext = atBottom() && r.pageNum < r.numPages, canPrev = atTop() && r.pageNum > 1;
+      if (!canNext && !canPrev) return;
+      st = { x: e.touches[0].clientX, y: e.touches[0].clientY, p: 0, dir: null, canNext, canPrev };
     };
     const onMove = (e) => {
       if (!st) return;
       if (e.touches.length !== 1) { st = null; hint(null); return; }
-      const dy = st.y - e.touches[0].clientY, dx = Math.abs(e.touches[0].clientX - st.x);
-      if (dy <= 0 || dx > dy || el.scrollTop + el.clientHeight < el.scrollHeight - 2) { st.p = 0; hint(null); return; }
-      st.p = Math.min(1, dy / need());
-      hint(dy > 12 ? st.p : null);
+      const up = st.y - e.touches[0].clientY, dx = Math.abs(e.touches[0].clientX - st.x);
+      const dir = up > 0 && st.canNext && atBottom() ? "next" : up < 0 && st.canPrev && atTop() ? "prev" : null;
+      if (!dir || dx > Math.abs(up)) { st.p = 0; st.dir = null; hint(null); return; }
+      st.dir = dir; st.p = Math.min(1, Math.abs(up) / need());
+      hint(Math.abs(up) > 12 ? { p: st.p, dir } : null);
     };
     const onEnd = (e) => {
       const s = st; st = null; hint(null);
-      if (!s || e.touches.length || s.p < 1) return;
+      if (!s || !s.dir || e.touches.length || s.p < 1) return;
       if (!window.getSelection()?.isCollapsed) return;
       const { pageNum: p, navTo: go } = swipeRef.current;
-      go(p + 1);
+      if (s.dir === "prev") {
+        wantEndRef.current = p - 1;
+        setTimeout(() => { if (wantEndRef.current === p - 1) wantEndRef.current = 0; }, 2500);
+        go(p - 1);
+      } else go(p + 1);
     };
     const onCancel = () => { st = null; hint(null); };
     el.addEventListener("touchstart", onStart, { passive: true });
@@ -5277,6 +5329,11 @@ function PdfReader({ book, onClose, onProgress, onNotesChange, onFavoritesChange
                       <button className={rf.align==="left"?"active":""} onClick={()=>setRfKey("align","left")}><AlignLeft size={14}/></button>
                       <button className={rf.align==="justify"?"active":""} onClick={()=>setRfKey("align","justify")}><AlignJustify size={14}/></button>
                     </div>
+                    <div className="reflowRow"><span>Parágrafos</span>
+                      {[["space","Espaçados"],["indent","Estilo livro"]].map(([k,l])=>(
+                        <button key={k} className={(rf.para||"space")===k?"active":""} onClick={()=>setRfKey("para", k)}>{l}</button>
+                      ))}
+                    </div>
                     <div className="reflowRow"><span>Tema</span>
                       {[["light","Claro"],["sepia","Sépia"],["dark","Escuro"]].map(([k,l])=>(
                         <button key={k} className={rf.theme===k?"active":""} onClick={()=>setRfKey("theme", k)}>{l}</button>
@@ -5318,10 +5375,12 @@ function PdfReader({ book, onClose, onProgress, onNotesChange, onFavoritesChange
 
         <div className="readerMain">
           {uiHidden && <button className="bookUiShow" title="Mostrar as barras" onClick={toggleUiHidden}><Eye size={16}/></button>}
-          {pullHint != null && (
-            <div className={"bookPullHint" + (pullHint >= 1 ? " ready" : "")} aria-hidden="true">
-              <i style={{ width: Math.round(pullHint * 100) + "%" }}/>
-              <span>{pullHint >= 1 ? `Solte para ir à página ${pageNum + 1}` : "Continue puxando para a próxima página"}</span>
+          {pullHint && (
+            <div className={"bookPullHint" + (pullHint.dir === "prev" ? " prev" : "") + (pullHint.p >= 1 ? " ready" : "")} aria-hidden="true">
+              <i style={{ width: Math.round(pullHint.p * 100) + "%" }}/>
+              <span>{pullHint.dir === "prev"
+                ? (pullHint.p >= 1 ? `Solte para voltar à página ${pageNum - 1}` : "Continue puxando para a página anterior")
+                : (pullHint.p >= 1 ? `Solte para ir à página ${pageNum + 1}` : "Continue puxando para a próxima página")}</span>
             </div>
           )}
           {previewPage != null && (
@@ -5344,7 +5403,7 @@ function PdfReader({ book, onClose, onProgress, onNotesChange, onFavoritesChange
             {loading && <p className="readerHint">Abrindo PDF...</p>}
             {err && <p className="readerHint">{err}</p>}
             {!loading && !err && reflow && (
-              <div ref={reflowRef} className={`reflowPage reflowFont-${rf.font} reflowTheme-${rf.theme}`}
+              <div ref={reflowRef} className={`reflowPage reflowFont-${rf.font} reflowTheme-${rf.theme} reflowPara-${rf.para || "space"}`}
                 style={{maxWidth: rf.width, fontSize: rf.size, lineHeight: rf.lh, textAlign: rf.align}}
                 onMouseUp={handleReflowSelect} onTouchEnd={handleReflowSelect} onContextMenu={blockNativeSelectionMenu}>
                 {reflowParas === null && <p>Carregando texto...</p>}
@@ -5352,7 +5411,7 @@ function PdfReader({ book, onClose, onProgress, onNotesChange, onFavoritesChange
                 {reflowParas && reflowImgs.filter(im => im.after < 0).map((im, j) => <img key={"t" + j} className="reflowImg" src={im.src} alt="" loading="lazy" draggable={false}/>)}
                 {reflowParas && reflowParas.map((t, i) => (
                   <React.Fragment key={i}>
-                    <p>{t}</p>
+                    <p className={reflowKinds[i] ? "reflowH reflowH" + reflowKinds[i] : undefined}>{t}</p>
                     {reflowImgs.filter(im => im.after === i).map((im, j) => <img key={j} className="reflowImg" src={im.src} alt="" loading="lazy" draggable={false}/>)}
                   </React.Fragment>
                 ))}
