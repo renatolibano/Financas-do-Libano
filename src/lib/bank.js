@@ -12,25 +12,43 @@ export async function getPluggyConnectToken(itemId) {
 
 // Depois que o widget conecta o banco (onSuccess), manda o itemId pro servidor
 // buscar as contas/transações na Pluggy e importar pro Libano.
-export async function syncPluggyItem(itemId) {
+// refresh = true: antes de ler, manda a Pluggy buscar dados novos no banco (mais lento, mas traz o saldo de agora).
+export async function syncPluggyItem(itemId, { refresh = false } = {}) {
   const { data, error } = await supabase.functions.invoke("pluggy-sync", {
-    body: { itemId },
+    body: { itemId, refresh },
   });
-  if (error) throw error;
+  if (error) {
+    // respostas 4xx/5xx da função trazem o motivo em JSON ({ error }); mostra ele em vez da mensagem genérica
+    let msg = error.message;
+    try { const body = await error.context?.json?.(); if (body?.error) msg = body.error; } catch { /* mantém a genérica */ }
+    throw new Error(msg);
+  }
   if (data?.error) throw new Error(data.error);
   return data; // { institutionName, accounts, imported, skipped }
 }
 
-// Relê todas as conexões bancárias do usuário na Pluggy e atualiza saldos, cartões, investimentos e movimentações.
+// Atualiza todas as conexões bancárias do usuário: pede dados novos ao banco (via Pluggy) e atualiza saldos, cartões,
+// investimentos e movimentações. As conexões rodam em paralelo; uma que falhe não impede as outras.
 export async function syncAllBankConnections() {
-  const { data, error } = await supabase.from("bank_connections").select("item_id");
+  const { data, error } = await supabase.from("bank_connections").select("item_id, institution_name");
   if (error) throw error;
-  let imported = 0, balances = 0, debts = 0;
-  for (const c of data || []) {
-    const r = await syncPluggyItem(c.item_id);
-    imported += r.imported || 0;
-    balances += r.balances || 0;
-    debts += r.debts || 0;
-  }
-  return { connections: (data || []).length, imported, balances, debts };
+  const list = data || [];
+  const results = await Promise.allSettled(list.map((c) => syncPluggyItem(c.item_id, { refresh: true })));
+  let imported = 0, balances = 0, debts = 0, pending = 0, refreshFailed = 0;
+  const errors = [];
+  results.forEach((res, i) => {
+    if (res.status === "fulfilled") {
+      const r = res.value;
+      imported += r.imported || 0;
+      balances += r.balances || 0;
+      debts += r.debts || 0;
+      if (r.pending) pending++;
+      if (r.refresh === "failed") refreshFailed++;
+    } else {
+      const name = list[i]?.institution_name || "Banco";
+      errors.push(`${name}: ${res.reason?.message || "não foi possível atualizar."}`);
+    }
+  });
+  if (list.length > 0 && errors.length === list.length) throw new Error(errors[0]);
+  return { connections: list.length, imported, balances, debts, pending, refreshFailed, errors };
 }

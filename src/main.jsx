@@ -667,6 +667,8 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
   const cardPurchases = useEntity("card_purchases", initialCardPurchases, session);
   // Saldos, cartões e investimentos trazidos do banco (preenchida pela função pluggy-sync).
   const bankAccounts = useEntity("bank_accounts", [], session);
+  // Faturas do cartão (valor total, vencimento, mínimo) — preenchida pela função pluggy-sync.
+  const cardBills = useEntity("card_bills", [], session, "desc");
   // Livros e PDFs de estudo carregam cover_thumb (capa em JPEG base64) pra
   // cada item já na listagem — então, igual Treino/Filmes/Jogos, adiamos a
   // primeira busca até a pessoa entrar numa aba que realmente usa esses
@@ -1392,10 +1394,10 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
       <header><div><h1>{page}</h1><p>{new Date().toLocaleDateString("pt-BR",{weekday:"long",day:"2-digit",month:"long"})}</p></div>{page==="Visão Geral" && currentHeaderQuote && <div className="headerQuote"><span className="headerQuoteMark headerQuoteMarkOpen">&ldquo;</span><span className="headerQuoteText">{currentHeaderQuote}</span><span className="headerQuoteMark headerQuoteMarkClose">&rdquo;</span></div>}<div className="headerActions"><div className="notifWrap"><button className="notifBellBtn" title="Novidades do app" onClick={()=>{ setShowUpdatesModal(true); appUpdates.refresh(); }}><Megaphone size={19}/>{unseenUpdatesCount>0 && <span className="notifBadge">{unseenUpdatesCount>9?"9+":unseenUpdatesCount}</span>}</button></div><NotificationsBell items={notifItems} goTo={goTo}/>{page==="Visão Geral" && <button className="add" onClick={()=>setShowOverviewEdit(true)}><Pencil size={17}/> Editar valores</button>}</div></header>
 
       {page==="Visão Geral" && <Dashboard balance={effectiveBalance} income={effectiveIncome} expense={effectiveExpense} cardBill={effectiveCardBill} manualFields={overview} debtRemaining={debtRemaining} fixedTotal={fixedTotal} reminders={reminders.data} notes={notes.data} setPage={setPage} openNote={(id)=>{ setOpenNoteId(id); setPage("Notas"); }} askAI={askAI} aiInsight={aiInsight} aiLoading={aiLoading} aiError={aiError} aiAvailable={aiAvailable} month={selectedMonth} setMonth={setSelectedMonth} budgets={budgets.data} goals={goals.data} hideValues={hideValues} setHideValues={setHideValues} budgetAvailable={budgetAvailable} shoppingItems={shoppingItems.data} fixedCount={fixed.data.length} debtsCount={debts.data.length} transactions={monthTransactions} bankAccounts={bankAccounts.data}/>}
-      {page==="Movimentações" && <Transactions entity={transactions} session={session} bankAvailable={cloudConfigured && !!session} onImported={()=>{ transactions.refresh(); bankAccounts.refresh(); cardPurchases.refresh(); debts.refresh(); }}/>}
+      {page==="Movimentações" && <Transactions entity={transactions} session={session} bankAvailable={cloudConfigured && !!session} onImported={()=>{ transactions.refresh(); bankAccounts.refresh(); cardPurchases.refresh(); cardBills.refresh(); debts.refresh(); }}/>}
       {page==="Pagamentos Fixos" && <Fixed entity={fixed} total={fixedTotal}/>}
       {page==="Dívidas" && <Debts entity={debts} remaining={debtRemaining}/>}
-      {page==="Cartões" && <Cards entity={cardPurchases} bill={hasBankCards ? bankSum("CREDIT") : cardBill} bankCards={bankAccounts.data.filter(a=>a.type==="CREDIT")}/>}
+      {page==="Cartões" && <Cards entity={cardPurchases} bill={hasBankCards ? bankSum("CREDIT") : cardBill} bankCards={bankAccounts.data.filter(a=>a.type==="CREDIT")} bills={cardBills.data}/>}
       {page==="Orçamento" && <Budgets entity={budgets} transactions={monthTransactions} month={selectedMonth}/>}
       {page==="Metas" && <Goals entity={goals} session={session}/>}
       {page==="Recorrentes" && <Recurring entity={recurring} transactions={transactions}/>}
@@ -2040,7 +2042,8 @@ function BankConnect({onImported}){
   const widgetRef = useRef(null);
   const [opening,setOpening] = useState(false);
   const [syncing,setSyncing] = useState(false);
-  const [message,setMessage] = useState(null);
+  const [refreshing,setRefreshing] = useState(false); // "Atualizar saldos": pede dados novos ao banco (pode levar até ~1 min)
+  const [message,setMessage] = useState(null);     // { type: "success"|"warn"|"error", title?, text }
 
   const closeWidget = ()=>{
     const w = widgetRef.current;
@@ -2082,7 +2085,7 @@ function BankConnect({onImported}){
     try{
       const itemId = itemData?.item?.id;
       const result = await syncPluggyItem(itemId);
-      setMessage({type:"success", text: `${result.institutionName}: ${result.imported} movimentações, ${result.balances||0} saldos/contas e ${result.debts||0} dívidas atualizados.${result.pending ? " O banco ainda está carregando dados — toque em Atualizar saldos em alguns minutos." : ""}`});
+      setMessage({type: result.pending ? "warn" : "success", title: result.pending ? `${result.institutionName} conectado — carregando dados` : `${result.institutionName} conectado`, text: `${result.imported} movimentações, ${result.balances||0} saldos/contas e ${result.debts||0} dívidas importados.${result.pending ? " O banco ainda está carregando dados — toque em Atualizar saldos em alguns minutos." : ""}`});
       onImported && onImported();
     }catch(err){
       setMessage({type:"error", text: err.message || "Banco conectado, mas a importação falhou."});
@@ -2091,29 +2094,50 @@ function BankConnect({onImported}){
     }
   };
 
-  // Relê tudo que já está conectado (saldos, cartões, investimentos e movimentações novas).
+  // Pede ao banco (via Pluggy) dados novos e relê tudo que já está conectado: saldos, cartões, investimentos e movimentações.
   const refreshAll = async ()=>{
     setMessage(null);
-    setSyncing(true);
+    setRefreshing(true);
     try{
       const r = await syncAllBankConnections();
-      setMessage(r.connections===0 ? {type:"error", text:"Nenhum banco conectado ainda."} : {type:"success", text:`${r.connections} conexão(ões) atualizada(s): ${r.imported} movimentações e ${r.balances} saldos/contas.`});
+      const many = r.connections>1;
+      if(r.connections===0){
+        setMessage({type:"error", title:"Nenhum banco conectado", text:"Toque em Conectar banco para começar."});
+      }else if(r.pending>0){
+        setMessage({type:"warn", title:"O banco ainda está respondendo", text:`Mostrei o que já estava disponível (${r.balances} contas, cartões e investimentos). ${many?"Alguma conexão ainda está":"A conexão ainda está"} carregando — toque em Atualizar saldos de novo em alguns minutos.`});
+      }else if(r.errors.length){
+        setMessage({type:"warn", title:"Atualizado com avisos", text:r.errors.join(" · ")});
+      }else if(r.refreshFailed>0){
+        setMessage({type:"warn", title:"Dados relidos, mas não renovados", text:"A Pluggy não conseguiu pedir dados novos ao banco agora, então os valores podem estar um pouco antigos. Tente de novo mais tarde."});
+      }else{
+        setMessage({type:"success", title:"Atualizado direto no banco", text:`${r.imported} movimentações novas · ${r.balances} contas, cartões e investimentos${r.debts?` · ${r.debts} dívidas`:""}.`});
+      }
       onImported && onImported();
     }catch(err){
-      setMessage({type:"error", text: err.message || "Não foi possível atualizar agora."});
+      setMessage({type:"error", title:"Não foi possível atualizar", text: err.message || "Tente de novo em instantes."});
     }finally{
-      setSyncing(false);
+      setRefreshing(false);
     }
   };
 
   return <div className="panel">
     <div className="inlineAdd" style={{alignItems:"center"}}>
-      <button className="bankBtn" onClick={openWidget} disabled={opening||syncing}>
+      <button className="bankBtn" onClick={openWidget} disabled={opening||syncing||refreshing}>
         <Landmark size={16}/> {syncing ? "Importando..." : opening ? "Abrindo..." : "Conectar banco"}
       </button>
-      <button className="bankBtn" onClick={refreshAll} disabled={opening||syncing}><RotateCw size={16}/> Atualizar saldos</button>
-      {message && <small className={message.type==="error"?"negative":"positive"}>{message.text}</small>}
+      <button className={"bankBtn"+(refreshing?" busy":"")} onClick={refreshAll} disabled={opening||syncing||refreshing}>
+        <RotateCw size={16} className={refreshing?"bankSpin":""}/> {refreshing ? "Atualizando..." : "Atualizar saldos"}
+      </button>
     </div>
+    {refreshing && <div className="bankHint" role="status"><i/><span>Pedindo dados novos ao banco… isso pode levar até 1 minuto.</span></div>}
+    {message && <div className={"bankMsg "+(message.type||"success")} role="status">
+      <span className="bankMsgIcon">{message.type==="error"?<AlertTriangle size={17}/>:message.type==="warn"?<Hourglass size={17}/>:<CheckCircle2 size={17}/>}</span>
+      <div>
+        <b>{message.title || (message.type==="error"?"Não deu certo":message.type==="warn"?"Atenção":"Tudo certo")}</b>
+        <span className="bankMsgText">{message.text}</span>
+      </div>
+      <button className="bankMsgX" onClick={()=>setMessage(null)} aria-label="Fechar aviso"><X size={14}/></button>
+    </div>}
   </div>
 }
 
@@ -2207,7 +2231,17 @@ function Debts({entity,remaining}){
   </div>
 }
 
-function Cards({entity,bill,bankCards=[]}){
+// ---- Faturas do cartão (card_bills) ----
+const BILL_MONTHS = ["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"];
+const BILL_MONTHS_LONG = ["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
+const billMonthLabel = (iso, long)=>{ const m=String(iso||"").split("-"); if(m.length<3) return "—"; const i=Number(m[1])-1; return long ? BILL_MONTHS_LONG[i]+"/"+m[0].slice(2) : BILL_MONTHS[i]; };
+const billDaysLeft = (iso)=>{ const t=remTodayISO(); return Math.round((new Date(iso+"T12:00:00")-new Date(t+"T12:00:00"))/86400000); };
+const compactMoney = (n)=> n>=10000 ? Math.round(n/1000)+"k" : n>=1000 ? (n/1000).toFixed(1).replace(".",",")+"k" : String(Math.round(n));
+const billsOfCard = (bills,a)=> bills.filter(b=>b.pluggy_account_id===a.pluggy_account_id).sort((x,y)=>String(y.due_date||"").localeCompare(String(x.due_date||"")));
+// fatura atual = a de vencimento mais próximo a partir de hoje (lista já vem da mais nova pra mais antiga)
+const currentBill = (mine)=> mine.filter(b=>b.due_date && billDaysLeft(b.due_date)>=0).slice(-1)[0] || null;
+const previousBill = (mine,cur)=> cur ? mine.filter(b=>b.due_date && b.due_date<cur.due_date)[0] || null : null;
+function Cards({entity,bill,bankCards=[],bills=[]}){
   const {data,add,remove} = entity;
   const [cat,setCat]=useState(""); const [value,setValue]=useState("");
   const submit=()=>{
@@ -2217,8 +2251,51 @@ function Cards({entity,bill,bankCards=[]}){
   };
   return <div className="content">
     {bankCards.length>0
-      ? bankCards.map(a=><div className="cardVisual" key={a.id}><div><span>{a.name||"Cartão"}</span><b>{a.institution_name}</b></div><strong>{money(Number(a.balance)||0)}</strong><small>{a.available_credit!=null ? `Limite disponível ${money(Number(a.available_credit)||0)}` : "Fatura atual"}{a.bill_due_date ? ` · vence ${formatTxDate(a.bill_due_date).slice(0,5)}` : ""}</small></div>)
+      ? bankCards.map(a=>{
+          const mine = billsOfCard(bills,a), cur = currentBill(mine), prev = previousBill(mine, cur);
+          const total = cur && cur.total_amount!=null ? Number(cur.total_amount)||0 : Number(a.balance)||0;
+          const dueISO = (cur && cur.due_date) || a.bill_due_date, left = dueISO ? billDaysLeft(dueISO) : null;
+          const min = cur && cur.minimum_payment!=null ? cur.minimum_payment : a.minimum_payment;
+          const delta = cur && prev && Number(prev.total_amount)>0 ? Math.round((Number(cur.total_amount)-Number(prev.total_amount))/Number(prev.total_amount)*100) : null;
+          return <div className="cardVisual" key={a.id}>
+            <div><span>{a.name||"Cartão"}</span><b>{a.institution_name}</b></div>
+            <div>
+              <em>{cur ? "Fatura atual" : "Saldo do cartão"}</em>
+              <strong>{money(total)}</strong>
+              {delta!=null && <small className="cardDelta">{delta>0?"▲":delta<0?"▼":"•"} {Math.abs(delta)}% vs. fatura anterior</small>}
+            </div>
+            <div className="cardChips">
+              {dueISO && <span className={"cardChip"+(left!=null&&left<=3&&left>=0?" warn":"")}>Vence {formatTxDate(dueISO).slice(0,5)}{left!=null&&left>=0 ? (left===0?" · hoje":left===1?" · amanhã":" · em "+left+" dias") : ""}</span>}
+              {min!=null && Number(min)>0 && <span className="cardChip">Mínimo {money(Number(min))}</span>}
+              {a.available_credit!=null && <span className="cardChip">Disponível {money(Number(a.available_credit)||0)}</span>}
+            </div>
+          </div>;
+        })
       : <div className="cardVisual"><div><span>Libano Card</span><b>•••• 4821</b></div><strong>{money(bill)}</strong><small>Fatura atual</small></div>}
+    {bankCards.some(a=>billsOfCard(bills,a).length>0) && <div className="panel billsPanel">
+      <div className="panelTitle"><h2>Faturas</h2><span>últimos meses</span></div>
+      {bankCards.filter(a=>billsOfCard(bills,a).length>0).map(a=>{
+        const mine = billsOfCard(bills,a), cur = currentBill(mine), shown = mine.slice(0,6), bars = shown.slice().reverse();
+        const max = Math.max(1, ...bars.map(b=>Number(b.total_amount)||0));
+        return <div className="billCard" key={a.id}>
+          {bankCards.length>1 && <div className="billCardName"><CreditCard size={14}/> {a.name||"Cartão"} <small>· {a.institution_name}</small></div>}
+          <div className="billBars">
+            {bars.map(b=>{ const v=Number(b.total_amount)||0, isCur = cur && b.id===cur.id;
+              return <div className="billBar" key={b.id} title={billMonthLabel(b.due_date)+": "+money(v)}>
+                <b>{compactMoney(v)}</b>
+                <i className={isCur?"cur":""} style={{height:Math.max(4, Math.round(v/max*100))+"%"}}/>
+                <small>{billMonthLabel(b.due_date)}</small>
+              </div>; })}
+          </div>
+          {shown.map(b=>{ const isCur = cur && b.id===cur.id, past = b.due_date && billDaysLeft(b.due_date)<0;
+            return <div className="billRow" key={b.id}>
+              <span className={"txDot "+(isCur?"out":"in")}><CreditCard size={15}/></span>
+              <div className="billRowInfo"><b>Fatura de {billMonthLabel(b.due_date,true)}</b><small>vence {b.due_date?formatTxDate(b.due_date).slice(0,5):"—"}{b.minimum_payment!=null && Number(b.minimum_payment)>0 ? " · mínimo "+money(Number(b.minimum_payment)) : ""}</small></div>
+              <div className="billRowVal"><strong>{money(Number(b.total_amount)||0)}</strong><em className={isCur?"cur":past?"past":""}>{isCur?"Atual":past?"Fechada":"Aberta"}</em></div>
+            </div>; })}
+        </div>;
+      })}
+    </div>}
     <div className="panel">
       <div className="panelTitle"><h2>Fatura por categoria</h2></div>
       <div className="inlineAdd">

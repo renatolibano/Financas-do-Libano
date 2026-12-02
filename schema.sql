@@ -1484,3 +1484,32 @@ alter table debts add column if not exists pluggy_id text;
 alter table debts add column if not exists bank_connection_id uuid references bank_connections(id) on delete cascade;
 alter table debts drop constraint if exists debts_pluggy_id_key;
 alter table debts add constraint debts_pluggy_id_key unique (pluggy_id);
+
+
+-- Atualização: faturas do cartão de crédito (valor total, vencimento, mínimo) trazidas da Pluggy pela função pluggy-sync.
+-- Rode só este bloco no SQL Editor do Supabase.
+create table if not exists card_bills (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  bank_connection_id uuid references bank_connections(id) on delete cascade,
+  pluggy_bill_id text not null unique,
+  pluggy_account_id text not null,
+  due_date date,
+  total_amount numeric,
+  minimum_payment numeric,
+  updated_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+create index if not exists card_bills_account_idx on card_bills(pluggy_account_id, due_date desc);
+alter table card_bills enable row level security;
+do $$ declare t text; begin foreach t in array array['card_bills'] loop
+ execute format('drop policy if exists "select_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "insert_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "update_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "delete_own_%1$s" on %1$s',t);
+ execute format('create policy "select_own_%1$s" on %1$s for select using(auth.uid()=user_id)',t);
+ execute format('create policy "insert_own_%1$s" on %1$s for insert with check(auth.uid()=user_id)',t);
+ execute format('create policy "update_own_%1$s" on %1$s for update using(auth.uid()=user_id)',t);
+ execute format('create policy "delete_own_%1$s" on %1$s for delete using(auth.uid()=user_id)',t);
+end loop; end $$;
+

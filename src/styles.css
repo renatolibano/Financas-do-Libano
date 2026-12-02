@@ -3349,3 +3349,48 @@ body:has(.mobileTabBarPanel.open):has(.abMini:not(.muMini)) .muMini{bottom:206px
 /* Modo leitura, "Estilo livro": recuo na 1ª linha e sem espaço entre parágrafos (o 1º após título/figura não recua) */
 .reflowPage.reflowPara-indent p:not(.reflowH){margin:0;text-indent:1.5em}
 .reflowPage.reflowPara-indent .reflowH + p,.reflowPage.reflowPara-indent img.reflowImg + p{text-indent:0}
+
+/* ===== Banco (Pluggy): botão de atualizar e avisos de status ===== */
+.bankBtn .bankSpin{animation:bankSpin .9s linear infinite}
+@keyframes bankSpin{to{transform:rotate(360deg)}}
+.bankBtn:disabled{opacity:.6;cursor:default}
+.bankHint{display:flex;align-items:center;gap:10px;margin-top:12px;padding:11px 14px;border-radius:12px;background:var(--bg-surface-3);color:var(--text-2);font-size:12.5px;line-height:1.4;animation:bankMsgIn .2s ease both}
+.bankHint i{flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:var(--accent);animation:bankPulse 1.1s ease-in-out infinite}
+@keyframes bankPulse{50%{opacity:.25;transform:scale(.65)}}
+.bankMsg{--tone:#3ecf6a;display:flex;align-items:flex-start;gap:12px;margin-top:12px;padding:12px 10px 12px 14px;border-radius:14px;border:1px solid color-mix(in srgb,var(--tone) 38%,transparent);background:color-mix(in srgb,var(--tone) 11%,transparent);animation:bankMsgIn .22s ease both}
+.bankMsg.warn{--tone:#f0b429}
+.bankMsg.error{--tone:#ff5c5c}
+@keyframes bankMsgIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.bankMsgIcon{flex:0 0 auto;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:color-mix(in srgb,var(--tone) 20%,transparent);color:var(--tone)}
+.bankMsg>div{flex:1;min-width:0}
+.bankMsg b{display:block;font-size:13.5px;font-weight:800;color:var(--text-1);margin-bottom:2px}
+.bankMsgText{display:block;font-size:12.5px;line-height:1.5;color:var(--text-2)}
+.bankMsgX{flex:0 0 auto;width:28px;height:28px;display:grid;place-items:center;padding:0;border:0;border-radius:8px;background:transparent;color:var(--text-2);cursor:pointer}
+.bankMsgX:hover{background:color-mix(in srgb,var(--tone) 18%,transparent);color:var(--text-1)}
+
+/* ===== Cartões: fatura atual, chips e histórico de faturas ===== */
+.cardVisual em{display:block;font-style:normal;font-size:11px;font-weight:800;letter-spacing:.9px;text-transform:uppercase;opacity:.82;margin-bottom:3px}
+.cardVisual .cardDelta{display:block;margin-top:4px;font-size:12px;font-weight:700;opacity:.9}
+.cardChips{display:flex;flex-wrap:wrap;gap:6px}
+.cardChip{padding:6px 11px;border-radius:999px;background:color-mix(in srgb,var(--accent-text-on) 16%,transparent);font-size:11.5px;font-weight:700;white-space:nowrap}
+.cardChip.warn{background:color-mix(in srgb,#ffb020 38%,transparent)}
+.billsPanel{max-width:440px}
+.billsPanel .panelTitle span{color:var(--text-2);font-size:12px}
+.billCard+.billCard{margin-top:22px;padding-top:18px;border-top:1px solid var(--border-soft)}
+.billCardName{display:flex;align-items:center;gap:7px;font-weight:800;font-size:13px;margin-bottom:6px}
+.billCardName small{color:var(--text-2);font-weight:600}
+.billBars{display:flex;align-items:flex-end;gap:8px;height:150px;margin:10px 0 14px;padding-bottom:2px}
+.billBar{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:5px}
+.billBar b{font-size:10.5px;font-weight:700;color:var(--text-2)}
+.billBar i{display:block;width:100%;max-width:38px;border-radius:9px 9px 4px 4px;background:var(--bg-surface-3);transition:height .3s ease}
+.billBar i.cur{background:linear-gradient(180deg,var(--accent-2),var(--accent-dark))}
+.billBar small{font-size:10.5px;color:var(--text-2);text-transform:capitalize}
+.billRow{display:flex;align-items:center;gap:11px;padding:11px 0;border-top:1px solid var(--border-soft)}
+.billRowInfo{flex:1;min-width:0}
+.billRowInfo b,.billRowInfo small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.billRowInfo b{font-size:13.5px;text-transform:capitalize}
+.billRowInfo small{margin-top:3px;color:var(--text-2);font-size:11.5px}
+.billRowVal{text-align:right}
+.billRowVal strong{display:block;font-size:14px}
+.billRowVal em{display:inline-block;margin-top:3px;padding:2px 8px;border-radius:999px;font-style:normal;font-size:10.5px;font-weight:800;background:var(--bg-surface-3);color:var(--text-2)}
+.billRowVal em.cur{background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--accent)}
