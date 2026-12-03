@@ -41,6 +41,22 @@ function json(body: unknown, status = 200) {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const isoDaysAgo = (n: number) => new Date(Date.now() - n * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 const day = (d: unknown) => (d ? String(d).slice(0, 10) : null);
+const num = (v: unknown): number | null => (v == null || v === "" || Number.isNaN(Number(v)) ? null : Number(v));
+// "110% do CDI", "12,5% a.a.", "IPCA + 6%" a partir do que a Pluggy manda (só monta o texto se houver taxa).
+const rateLabel = (inv: any): string | null => {
+  const rate = num(inv.rate) ?? num(inv.fixedAnnualRate);
+  if (rate == null) return null;
+  const f = String(rate).replace(".", ",");
+  const t = String(inv.rateType || "").toUpperCase();
+  if (t.includes("CDI")) return `${f}% do CDI`;
+  if (t.includes("SELIC")) return `${f}% da Selic`;
+  if (t.includes("IPCA")) return `IPCA + ${f}%`;
+  if (t.includes("PRE") || t.includes("FIXED")) return `${f}% a.a.`;
+  return `${f}%`;
+};
+// Tira da descrição o "PARC 03/10" / "03/10" que os bancos põem no fim (a parcela já vai em colunas separadas).
+const cleanInstallmentName = (d: string) =>
+  d.replace(/\s*\(?\bparc(?:ela)?\.?\s*\d+\s*(?:\/|de)\s*\d+\)?/gi, "").replace(/\s*\b\d{1,2}\s*\/\s*\d{1,2}\s*$/, "").trim() || d;
 // dd/mm do vencimento (formato usado no campo "next" das dívidas)
 const ddmm = (d: unknown) => {
   const v = day(d);
@@ -87,7 +103,7 @@ Deno.serve(async (req) => {
     } = await supabaseClient.auth.getUser();
     if (userError || !user) return json({ error: "Sessão inválida." }, 401);
 
-    const { itemId } = await req.json();
+    const { itemId, refresh } = await req.json(); // refresh: true = pede à Pluggy pra consultar o banco de novo (botão "Atualizar saldos")
     if (!itemId) return json({ error: "itemId é obrigatório." }, 400);
 
     // 1) Autentica na Pluggy
@@ -115,6 +131,27 @@ Deno.serve(async (req) => {
     };
     let item = await getItem();
     if (!item) return json({ error: "Não foi possível encontrar essa conexão bancária." }, 502);
+    // 2.1) Atualização sob demanda: sem isso a gente só relê o que a Pluggy já tinha guardado (que pode estar velho).
+    // PATCH /items/{id} manda a Pluggy buscar dados novos no banco; logo abaixo esperamos ela terminar.
+    let refreshState: "none" | "requested" | "failed" = "none";
+    if (refresh === true && !["UPDATING", "LOGIN_IN_PROGRESS"].includes(item.status)) {
+      try {
+        const pr = await fetch(`https://api.pluggy.ai/items/${itemId}`, { method: "PATCH", headers: pluggyHeaders, body: "{}" });
+        if (pr.ok) {
+          const upd = await pr.json().catch(() => null);
+          if (upd?.id) item = upd;
+          refreshState = "requested";
+          await sleep(1500); // a Pluggy leva um instante pra marcar o item como UPDATING
+          item = (await getItem()) || item;
+        } else {
+          console.error("Pluggy item refresh error:", pr.status, await pr.text());
+          refreshState = "failed"; // segue com os dados que a Pluggy já tem
+        }
+      } catch (err) {
+        console.error("Pluggy item refresh error:", err);
+        refreshState = "failed";
+      }
+    }
     const pollStart = Date.now();
     while (["UPDATING", "LOGIN_IN_PROGRESS"].includes(item.status) && Date.now() - pollStart < ITEM_POLL_MAX_MS) {
       await sleep(ITEM_POLL_EVERY_MS);
@@ -122,6 +159,9 @@ Deno.serve(async (req) => {
     }
     if (item.status === "LOGIN_ERROR" || item.status === "OUTDATED") {
       return json({ error: "O banco recusou o acesso. Reconecte o banco para renovar a autorização." }, 422);
+    }
+    if (item.status === "WAITING_USER_INPUT" || item.status === "WAITING_USER_ACTION") {
+      return json({ error: "O banco pediu uma confirmação sua (autorização ou código). Toque em Conectar banco para renovar." }, 422);
     }
     const stillUpdating = ["UPDATING", "LOGIN_IN_PROGRESS"].includes(item.status);
     const institutionName = item?.connector?.name || "Banco conectado";
@@ -178,11 +218,32 @@ Deno.serve(async (req) => {
       minimum_payment: a.creditData?.minimumPayment ?? null,
       updated_at: nowIso,
     }));
+    const invDetailRows: Record<string, unknown>[] = []; // detalhes de cada investimento → investment_details
+    let invOk = false; // só limpa investment_details se a lista de investimentos veio de verdade
     try {
       const invRes = await fetch(`https://api.pluggy.ai/investments?itemId=${itemId}&pageSize=500`, { headers: pluggyHeaders });
       if (invRes.ok) {
         const { results: investments } = await invRes.json();
+        invOk = true;
         for (const inv of investments || []) {
+          const invBalance = num(inv.balance), invOriginal = num(inv.amountOriginal);
+          invDetailRows.push({
+            user_id: user.id,
+            bank_connection_id: connection.id,
+            pluggy_account_id: inv.id,
+            kind: inv.subtype || inv.type || null,
+            issuer: inv.issuer || null,
+            invested_amount: invOriginal,
+            profit: num(inv.amountProfit) ?? (invBalance != null && invOriginal != null ? Math.round((invBalance - invOriginal) * 100) / 100 : null),
+            annual_rate: num(inv.annualRate),
+            last_month_rate: num(inv.lastMonthRate),
+            last_12m_rate: num(inv.lastTwelveMonthsRate),
+            rate_label: rateLabel(inv),
+            issue_date: day(inv.issueDate),
+            due_date: day(inv.dueDate),
+            status: inv.status || null,
+            updated_at: nowIso,
+          });
           accountRows.push({
             user_id: user.id,
             bank_connection_id: connection.id,
@@ -215,6 +276,41 @@ Deno.serve(async (req) => {
         .not("pluggy_account_id", "in", `(${keepIds.join(",")})`);
     }
 
+    // Cheque especial (conta) e fechamento da fatura (cartão). Opcional: se a tabela account_details não existir, só registra o erro.
+    {
+      const detailRows = (accounts || [])
+        .map((a: any) => ({
+          user_id: user.id,
+          bank_connection_id: connection.id,
+          pluggy_account_id: a.id,
+          overdraft_limit: num(a.bankData?.overdraftContractedLimit),
+          overdraft_used: num(a.bankData?.overdraftUsedLimit),
+          overdraft_unarranged: num(a.bankData?.unarrangedOverdraftAmount),
+          bill_close_date: day(a.creditData?.balanceCloseDate),
+          updated_at: nowIso,
+        }))
+        .filter((r: any) => r.overdraft_limit != null || r.overdraft_used != null || r.overdraft_unarranged != null || r.bill_close_date);
+      const { error: adDelErr } = await supabaseClient.from("account_details").delete().eq("bank_connection_id", connection.id);
+      if (adDelErr) console.error("Erro ao limpar account_details:", adDelErr);
+      else if (detailRows.length) {
+        const { error: adErr } = await supabaseClient.from("account_details").insert(detailRows);
+        if (adErr) console.error("Erro ao salvar account_details:", adErr);
+      }
+    }
+
+    // Detalhes dos investimentos (opcional: se a tabela investment_details ainda não existir, só registra o erro).
+    if (invOk) {
+      const del = supabaseClient.from("investment_details").delete().eq("bank_connection_id", connection.id);
+      const { error: idDelErr } = invDetailRows.length
+        ? await del.not("pluggy_account_id", "in", `(${invDetailRows.map((r) => r.pluggy_account_id as string).join(",")})`)
+        : await del;
+      if (idDelErr) console.error("Erro ao limpar investment_details:", idDelErr);
+      if (invDetailRows.length) {
+        const { error: idErr } = await supabaseClient.from("investment_details").upsert(invDetailRows, { onConflict: "pluggy_account_id" });
+        if (idErr) console.error("Erro ao salvar investment_details:", idErr);
+      }
+    }
+
     const fromDate = isoDaysAgo(fullSync ? DAYS_BACK_FULL : DAYS_BACK_INCREMENTAL);
 
     // Categorias em português (a Pluggy manda em inglês por padrão)
@@ -232,7 +328,9 @@ Deno.serve(async (req) => {
     let txOk = true;
     let cardOk = true;
     const cardRows: Record<string, unknown>[] = [];
+    const installRows: Record<string, unknown>[] = []; // compras parceladas ativas (parcela da fatura atual) → card_installments
     const billRows: Record<string, unknown>[] = [];
+    const billHistory: Record<string, unknown>[] = []; // faturas (atual + anteriores) → tabela card_bills
 
     // 5) Contas correntes/poupança → movimentações (entradas e saídas), inseridas em lote.
     //    Cartões de crédito → compras da fatura atual por categoria (card_purchases), pra não
@@ -256,6 +354,21 @@ Deno.serve(async (req) => {
           const today = isoDaysAgo(0);
           const upcoming = bills.filter((b) => day(b.dueDate) && day(b.dueDate)! >= today).sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)))[0];
           upcomingId = upcoming?.id || null;
+          // Histórico de faturas do cartão: valor total, vencimento e pagamento mínimo (as 12 mais recentes).
+          bills
+            .filter((b) => b.id)
+            .sort((x, y) => String(y.dueDate || "").localeCompare(String(x.dueDate || "")))
+            .slice(0, 12)
+            .forEach((b) => billHistory.push({
+              user_id: user.id,
+              bank_connection_id: connection.id,
+              pluggy_bill_id: String(b.id),
+              pluggy_account_id: account.id,
+              due_date: day(b.dueDate),
+              total_amount: b.totalAmount ?? null,
+              minimum_payment: b.minimumPaymentAmount ?? null,
+              updated_at: nowIso,
+            }));
           const idx = accountRows.findIndex((r) => r.pluggy_account_id === account.id);
           if (idx >= 0 && upcoming) {
             if (!accountRows[idx].bill_due_date) accountRows[idx].bill_due_date = day(upcoming.dueDate);
@@ -273,6 +386,24 @@ Deno.serve(async (req) => {
           const inCurrent = hasBillIds ? !billIdOf(t) || billIdOf(t) === upcomingId : (day(t.date) || "") >= recentFrom;
           if (!inCurrent) continue;
           cardRows.push({ cat: catOf(t) || "Sem categoria", value: Math.abs(t.amount) });
+          // Compra parcelada: a parcela desta fatura traz "parcela X de Y" e o valor total da compra.
+          const im = t.creditCardMetadata;
+          if (im && Number(im.totalInstallments) > 1 && Number(im.installmentNumber) >= 1) {
+            const parcel = Math.abs(t.amount), n = Number(im.totalInstallments);
+            installRows.push({
+              user_id: user.id,
+              bank_connection_id: connection.id,
+              pluggy_account_id: account.id,
+              description: cleanInstallmentName(String(t.description || t.descriptionRaw || "Compra parcelada")),
+              category: catOf(t) || null,
+              installment_number: Number(im.installmentNumber),
+              total_installments: n,
+              installment_amount: Math.round(parcel * 100) / 100,
+              total_amount: Math.round((Number(im.totalAmount) > 0 ? Number(im.totalAmount) : parcel * n) * 100) / 100,
+              purchase_date: day(t.date),
+              updated_at: nowIso,
+            });
+          }
         }
         continue;
       }
@@ -314,6 +445,12 @@ Deno.serve(async (req) => {
       if (accErr2) console.error("Erro ao atualizar bank_accounts (faturas):", accErr2);
     }
 
+    // Faturas do cartão (valor total por mês). Opcional: se a tabela card_bills ainda não existir, só registra o erro.
+    if (billHistory.length > 0) {
+      const { error: bhErr } = await supabaseClient.from("card_bills").upsert(billHistory, { onConflict: "pluggy_bill_id" });
+      if (bhErr) console.error("Erro ao salvar card_bills:", bhErr);
+    }
+
     // 5.1) Compras da fatura atual por categoria → "Fatura por categoria" (substitui as do banco)
     if (cardOk && (accounts || []).some((a: any) => a.type === "CREDIT")) {
       const byCat = new Map<string, number>();
@@ -325,6 +462,15 @@ Deno.serve(async (req) => {
       if (rows.length) {
         const { error: cpErr } = await supabaseClient.from("card_purchases").insert(rows);
         if (cpErr) console.error("Erro ao salvar card_purchases:", cpErr);
+      }
+    }
+
+    // 5.2) Compras parceladas ativas (substitui as do banco). Opcional: se a tabela card_installments não existir, só registra o erro.
+    if (cardOk && (accounts || []).some((a: any) => a.type === "CREDIT")) {
+      await supabaseClient.from("card_installments").delete().eq("bank_connection_id", connection.id);
+      if (installRows.length) {
+        const { error: ciErr } = await supabaseClient.from("card_installments").insert(installRows);
+        if (ciErr) console.error("Erro ao salvar card_installments:", ciErr);
       }
     }
 
@@ -360,7 +506,7 @@ Deno.serve(async (req) => {
       await supabaseClient.from("bank_connections").update({ history_synced: true }).eq("id", connection.id);
     }
 
-    return json({ ok: true, institutionName, accounts: (accounts || []).length, balances, imported, skipped, debts: debtsCount, pending: stillUpdating });
+    return json({ ok: true, institutionName, accounts: (accounts || []).length, balances, imported, skipped, debts: debtsCount, pending: stillUpdating, refresh: refreshState });
   } catch (err) {
     console.error(err);
     return json({ error: "Erro inesperado no servidor." }, 500);

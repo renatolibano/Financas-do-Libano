@@ -1513,3 +1513,95 @@ do $$ declare t text; begin foreach t in array array['card_bills'] loop
  execute format('create policy "delete_own_%1$s" on %1$s for delete using(auth.uid()=user_id)',t);
 end loop; end $$;
 
+
+-- Atualização: compras parceladas no cartão (parcela X de Y) trazidas da Pluggy pela função pluggy-sync.
+-- Rode só este bloco no SQL Editor do Supabase.
+create table if not exists card_installments (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  bank_connection_id uuid references bank_connections(id) on delete cascade,
+  pluggy_account_id text not null,
+  description text,
+  category text,
+  installment_number int not null,
+  total_installments int not null,
+  installment_amount numeric not null,
+  total_amount numeric,
+  purchase_date date,
+  updated_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+create index if not exists card_installments_conn_idx on card_installments(bank_connection_id);
+alter table card_installments enable row level security;
+do $$ declare t text; begin foreach t in array array['card_installments'] loop
+ execute format('drop policy if exists "select_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "insert_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "update_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "delete_own_%1$s" on %1$s',t);
+ execute format('create policy "select_own_%1$s" on %1$s for select using(auth.uid()=user_id)',t);
+ execute format('create policy "insert_own_%1$s" on %1$s for insert with check(auth.uid()=user_id)',t);
+ execute format('create policy "update_own_%1$s" on %1$s for update using(auth.uid()=user_id)',t);
+ execute format('create policy "delete_own_%1$s" on %1$s for delete using(auth.uid()=user_id)',t);
+end loop; end $$;
+
+
+-- Atualização: detalhes dos investimentos (valor aplicado, rendimento, taxa, vencimento) trazidos da Pluggy pela função pluggy-sync.
+-- Rode só este bloco no SQL Editor do Supabase.
+create table if not exists investment_details (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  bank_connection_id uuid references bank_connections(id) on delete cascade,
+  pluggy_account_id text not null unique,
+  kind text,
+  issuer text,
+  invested_amount numeric,
+  profit numeric,
+  annual_rate numeric,
+  last_month_rate numeric,
+  last_12m_rate numeric,
+  rate_label text,
+  issue_date date,
+  due_date date,
+  status text,
+  updated_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+alter table investment_details enable row level security;
+do $$ declare t text; begin foreach t in array array['investment_details'] loop
+ execute format('drop policy if exists "select_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "insert_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "update_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "delete_own_%1$s" on %1$s',t);
+ execute format('create policy "select_own_%1$s" on %1$s for select using(auth.uid()=user_id)',t);
+ execute format('create policy "insert_own_%1$s" on %1$s for insert with check(auth.uid()=user_id)',t);
+ execute format('create policy "update_own_%1$s" on %1$s for update using(auth.uid()=user_id)',t);
+ execute format('create policy "delete_own_%1$s" on %1$s for delete using(auth.uid()=user_id)',t);
+end loop; end $$;
+
+
+-- Atualização: cheque especial (limite/uso) e data de fechamento da fatura, trazidos da Pluggy pela função pluggy-sync.
+-- Rode só este bloco no SQL Editor do Supabase.
+create table if not exists account_details (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  bank_connection_id uuid references bank_connections(id) on delete cascade,
+  pluggy_account_id text not null unique,
+  overdraft_limit numeric,
+  overdraft_used numeric,
+  overdraft_unarranged numeric,
+  bill_close_date date,
+  updated_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+alter table account_details enable row level security;
+do $$ declare t text; begin foreach t in array array['account_details'] loop
+ execute format('drop policy if exists "select_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "insert_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "update_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "delete_own_%1$s" on %1$s',t);
+ execute format('create policy "select_own_%1$s" on %1$s for select using(auth.uid()=user_id)',t);
+ execute format('create policy "insert_own_%1$s" on %1$s for insert with check(auth.uid()=user_id)',t);
+ execute format('create policy "update_own_%1$s" on %1$s for update using(auth.uid()=user_id)',t);
+ execute format('create policy "delete_own_%1$s" on %1$s for delete using(auth.uid()=user_id)',t);
+end loop; end $$;
+

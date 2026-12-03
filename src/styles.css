@@ -3394,3 +3394,61 @@ body:has(.mobileTabBarPanel.open):has(.abMini:not(.muMini)) .muMini{bottom:206px
 .billRowVal strong{display:block;font-size:14px}
 .billRowVal em{display:inline-block;margin-top:3px;padding:2px 8px;border-radius:999px;font-style:normal;font-size:10.5px;font-weight:800;background:var(--bg-surface-3);color:var(--text-2)}
 .billRowVal em.cur{background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--accent)}
+
+/* ===== Cartões: compras parceladas ===== */
+.instPanel{max-width:440px}
+.instPanel .panelTitle span{color:var(--text-2);font-size:12px}
+.instStats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:2px 0 16px}
+.instStats>div{padding:12px 14px;border-radius:14px;background:var(--bg-surface-3)}
+.instStats em{display:block;font-style:normal;font-size:11px;font-weight:700;color:var(--text-2);margin-bottom:4px}
+.instStats strong{font-size:17px}
+.instAgendaTitle{font-size:12px;font-weight:800;color:var(--text-2);text-transform:uppercase;letter-spacing:.6px}
+.instAgenda{height:130px}
+.instRow{display:flex;align-items:center;gap:11px;padding:12px 0;border-top:1px solid var(--border-soft)}
+.instInfo{flex:1;min-width:0}
+.instInfo b,.instInfo small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.instInfo b{font-size:13.5px}
+.instInfo small{margin-top:3px;color:var(--text-2);font-size:11.5px}
+.instBar{height:6px;margin-top:8px;border-radius:999px;background:var(--bg-surface-3);overflow:hidden}
+.instBar i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--accent-2),var(--accent-dark))}
+.instVal{text-align:right;flex:0 0 auto}
+.instVal strong{display:block;font-size:14px}
+.instVal small{display:block;margin-top:3px;color:var(--text-2);font-size:11px}
+
+/* ===== Contas conectadas: investimentos em detalhe ===== */
+.bankPanel .invToggle{width:100%;border:0;border-top:1px solid var(--border-soft);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;border-radius:0}
+.bankPanel .invToggle:hover .bankRowInfo b{color:var(--accent)}
+.invChevron{flex:0 0 auto;color:var(--text-2);transition:transform .2s ease}
+.invChevron.open{transform:rotate(180deg)}
+.invList{padding:4px 0 6px;animation:bankMsgIn .2s ease both}
+.invSummary{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0 12px}
+.invSummary>div{padding:10px 12px;border-radius:12px;background:var(--bg-surface-3);min-width:0}
+.invSummary em{display:block;font-style:normal;font-size:10.5px;font-weight:700;color:var(--text-2);margin-bottom:3px}
+.invSummary strong{display:block;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.invItem{padding:12px 0;border-top:1px solid var(--border-soft)}
+.invTop{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.invTop b{min-width:0;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.invTop strong{flex:0 0 auto;font-size:14px}
+.invChips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.invChip{padding:3px 9px;border-radius:999px;background:var(--bg-surface-3);color:var(--text-2);font-size:11px;font-weight:700}
+.invChip.kind{background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent)}
+.invChip.warn{background:color-mix(in srgb,#f0b429 24%,transparent);color:#f0b429}
+.invFoot{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-top:8px;font-size:12px}
+.invFoot>span{font-weight:800}
+.invFoot small{color:var(--text-2);font-size:11.5px}
+.invFoot .pos,.invSummary .pos{color:#3ecf6a}
+.invFoot .neg,.invSummary .neg{color:#ff6b6b}
+
+/* ===== Cheque especial e fechamento da fatura ===== */
+.odBox{margin-top:9px;white-space:normal}
+.odTop{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:11.5px}
+.odTop span{color:var(--text-2);font-weight:700}
+.odTop b{font-size:11.5px;font-weight:800;letter-spacing:0;margin:0;text-align:right}
+.odTop b.neg{color:#ff6b6b}
+.odBar{height:6px;margin-top:6px;border-radius:999px;background:var(--bg-surface-3);overflow:hidden}
+.odBar i{display:block;height:100%;border-radius:inherit;background:#3ecf6a;transition:width .3s ease}
+.odBar i.warm{background:#f0b429}
+.odBar i.hot{background:#ff5c5c}
+.cardVisual .cardNote{display:block;margin-top:2px;font-size:11.5px;font-weight:600;opacity:.85;line-height:1.35}
+.bankRowInfo .odTop b{display:inline;white-space:normal;overflow:visible;text-overflow:clip}
+.bankRowInfo .odTop span{display:inline}

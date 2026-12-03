@@ -669,6 +669,12 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
   const bankAccounts = useEntity("bank_accounts", [], session);
   // Faturas do cartão (valor total, vencimento, mínimo) — preenchida pela função pluggy-sync.
   const cardBills = useEntity("card_bills", [], session, "desc");
+  // Compras parceladas ativas no cartão (parcela X de Y) — preenchida pela função pluggy-sync.
+  const cardInstallments = useEntity("card_installments", [], session);
+  // Detalhes dos investimentos (aplicado, rendimento, taxa, vencimento) — preenchida pela função pluggy-sync.
+  const investDetails = useEntity("investment_details", [], session);
+  // Cheque especial e fechamento da fatura — preenchida pela função pluggy-sync.
+  const accountDetails = useEntity("account_details", [], session);
   // Livros e PDFs de estudo carregam cover_thumb (capa em JPEG base64) pra
   // cada item já na listagem — então, igual Treino/Filmes/Jogos, adiamos a
   // primeira busca até a pessoa entrar numa aba que realmente usa esses
@@ -1393,11 +1399,11 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
     <main onClick={()=>{ if(mobileOpen && window.innerWidth<=760) setMobileOpen(false); }}>
       <header><div><h1>{page}</h1><p>{new Date().toLocaleDateString("pt-BR",{weekday:"long",day:"2-digit",month:"long"})}</p></div>{page==="Visão Geral" && currentHeaderQuote && <div className="headerQuote"><span className="headerQuoteMark headerQuoteMarkOpen">&ldquo;</span><span className="headerQuoteText">{currentHeaderQuote}</span><span className="headerQuoteMark headerQuoteMarkClose">&rdquo;</span></div>}<div className="headerActions"><div className="notifWrap"><button className="notifBellBtn" title="Novidades do app" onClick={()=>{ setShowUpdatesModal(true); appUpdates.refresh(); }}><Megaphone size={19}/>{unseenUpdatesCount>0 && <span className="notifBadge">{unseenUpdatesCount>9?"9+":unseenUpdatesCount}</span>}</button></div><NotificationsBell items={notifItems} goTo={goTo}/>{page==="Visão Geral" && <button className="add" onClick={()=>setShowOverviewEdit(true)}><Pencil size={17}/> Editar valores</button>}</div></header>
 
-      {page==="Visão Geral" && <Dashboard balance={effectiveBalance} income={effectiveIncome} expense={effectiveExpense} cardBill={effectiveCardBill} manualFields={overview} debtRemaining={debtRemaining} fixedTotal={fixedTotal} reminders={reminders.data} notes={notes.data} setPage={setPage} openNote={(id)=>{ setOpenNoteId(id); setPage("Notas"); }} askAI={askAI} aiInsight={aiInsight} aiLoading={aiLoading} aiError={aiError} aiAvailable={aiAvailable} month={selectedMonth} setMonth={setSelectedMonth} budgets={budgets.data} goals={goals.data} hideValues={hideValues} setHideValues={setHideValues} budgetAvailable={budgetAvailable} shoppingItems={shoppingItems.data} fixedCount={fixed.data.length} debtsCount={debts.data.length} transactions={monthTransactions} bankAccounts={bankAccounts.data}/>}
-      {page==="Movimentações" && <Transactions entity={transactions} session={session} bankAvailable={cloudConfigured && !!session} onImported={()=>{ transactions.refresh(); bankAccounts.refresh(); cardPurchases.refresh(); cardBills.refresh(); debts.refresh(); }}/>}
+      {page==="Visão Geral" && <Dashboard balance={effectiveBalance} income={effectiveIncome} expense={effectiveExpense} cardBill={effectiveCardBill} manualFields={overview} debtRemaining={debtRemaining} fixedTotal={fixedTotal} reminders={reminders.data} notes={notes.data} setPage={setPage} openNote={(id)=>{ setOpenNoteId(id); setPage("Notas"); }} askAI={askAI} aiInsight={aiInsight} aiLoading={aiLoading} aiError={aiError} aiAvailable={aiAvailable} month={selectedMonth} setMonth={setSelectedMonth} budgets={budgets.data} goals={goals.data} hideValues={hideValues} setHideValues={setHideValues} budgetAvailable={budgetAvailable} shoppingItems={shoppingItems.data} fixedCount={fixed.data.length} debtsCount={debts.data.length} transactions={monthTransactions} bankAccounts={bankAccounts.data} investDetails={investDetails.data} accountDetails={accountDetails.data}/>}
+      {page==="Movimentações" && <Transactions entity={transactions} session={session} bankAvailable={cloudConfigured && !!session} onImported={()=>{ transactions.refresh(); bankAccounts.refresh(); cardPurchases.refresh(); cardBills.refresh(); cardInstallments.refresh(); investDetails.refresh(); accountDetails.refresh(); debts.refresh(); }}/>}
       {page==="Pagamentos Fixos" && <Fixed entity={fixed} total={fixedTotal}/>}
       {page==="Dívidas" && <Debts entity={debts} remaining={debtRemaining}/>}
-      {page==="Cartões" && <Cards entity={cardPurchases} bill={hasBankCards ? bankSum("CREDIT") : cardBill} bankCards={bankAccounts.data.filter(a=>a.type==="CREDIT")} bills={cardBills.data}/>}
+      {page==="Cartões" && <Cards entity={cardPurchases} bill={hasBankCards ? bankSum("CREDIT") : cardBill} bankCards={bankAccounts.data.filter(a=>a.type==="CREDIT")} bills={cardBills.data} installments={cardInstallments.data} accountDetails={accountDetails.data}/>}
       {page==="Orçamento" && <Budgets entity={budgets} transactions={monthTransactions} month={selectedMonth}/>}
       {page==="Metas" && <Goals entity={goals} session={session}/>}
       {page==="Recorrentes" && <Recurring entity={recurring} transactions={transactions}/>}
@@ -1759,23 +1765,69 @@ function MobileMenuOverlay({navTree,page,goTo,onClose}){
   </div>;
 }
 
+const INV_KIND = { FIXED_INCOME:"Renda fixa", MUTUAL_FUND:"Fundo", EQUITY:"Ações", ETF:"ETF", COE:"COE", SECURITY:"Título", OTHER:"Outro", CDB:"CDB", LCI:"LCI", LCA:"LCA", LC:"LC", CRI:"CRI", CRA:"CRA", LF:"LF", LIG:"LIG", DEBENTURE:"Debênture", TREASURY:"Tesouro", PENSION:"Previdência", REAL_ESTATE_FUND:"Fundo imobiliário", STOCK_ETF:"ETF", MULTIMARKET_FUND:"Fundo multimercado", FIXED_INCOME_FUND:"Fundo de renda fixa" };
 // Contas, cartões e investimentos trazidos do banco (Pluggy) — saldo atual, limite, vencimento da fatura.
-function BankAccountsPanel({accounts, hideValues}){
+function BankAccountsPanel({accounts, hideValues, details=[], accountDetails=[]}){
+  const [openInv,setOpenInv] = useState(false);
   if(!accounts.length) return null;
   const banks = accounts.filter(a=>a.type==="BANK"), cards = accounts.filter(a=>a.type==="CREDIT"), inv = accounts.filter(a=>a.type==="INVESTMENT");
   const invTotal = inv.reduce((x,a)=>x+(Number(a.balance)||0),0);
+  const detailOf = (a)=> details.find(d=>d.pluggy_account_id===a.pluggy_account_id) || null;
+  const extraOf = (a)=> accountDetails.find(d=>d.pluggy_account_id===a.pluggy_account_id) || null;
+  const invSorted = inv.slice().sort((a,b)=>(Number(b.balance)||0)-(Number(a.balance)||0));
+  // totais só com as aplicações que trazem valor aplicado (senão o "retorno" ficaria distorcido)
+  const invTotals = inv.reduce((t,a)=>{ const d=detailOf(a); if(d && d.invested_amount!=null && d.profit!=null){ t.invested+=Number(d.invested_amount)||0; t.profit+=Number(d.profit)||0; } return t; },{invested:0,profit:0});
+  invTotals.pct = invTotals.invested>0 ? invTotals.profit/invTotals.invested*100 : 0;
   const last = accounts.map(a=>a.updated_at).filter(Boolean).sort().slice(-1)[0];
   return <div className="panel bankPanel">
     <div className="panelTitle"><h2>Contas conectadas</h2><span>{last ? "Atualizado "+timeAgo(last) : ""}</span></div>
-    {banks.map(a=><div className="bankRow" key={a.id}><span className="txDot in"><Landmark size={15}/></span><div className="bankRowInfo"><b>{a.name||"Conta"}</b><small>{a.institution_name}</small></div><strong>{maskMoney(Number(a.balance)||0,hideValues)}</strong></div>)}
-    {cards.map(a=><div className="bankRow" key={a.id}><span className="txDot out"><CreditCard size={15}/></span><div className="bankRowInfo"><b>{a.name||"Cartão"}</b><small>{a.available_credit!=null ? `Disponível ${maskMoney(Number(a.available_credit)||0,hideValues)}` : a.institution_name}{a.bill_due_date ? ` · vence ${formatTxDate(a.bill_due_date).slice(0,5)}` : ""}</small></div><strong>{maskMoney(Number(a.balance)||0,hideValues)}</strong></div>)}
-    {inv.length>0 && <div className="bankRow"><span className="txDot in"><TrendingUp size={15}/></span><div className="bankRowInfo"><b>Investimentos</b><small>{inv.length} aplicaç{inv.length===1?"ão":"ões"}</small></div><strong>{maskMoney(invTotal,hideValues)}</strong></div>}
+    {banks.map(a=>{ const x=extraOf(a), lim=Number(x&&x.overdraft_limit)||0, used=Math.max(0,Number(x&&x.overdraft_used)||0), pct=lim>0?Math.min(100,used/lim*100):0;
+      return <div className="bankRow" key={a.id}><span className="txDot in"><Landmark size={15}/></span><div className="bankRowInfo"><b>{a.name||"Conta"}</b><small>{a.institution_name}</small>
+        {lim>0 && <div className="odBox" title="Cheque especial">
+          <div className="odTop"><span>Cheque especial</span><b className={used>0?"neg":""}>{used>0?`usando ${maskMoney(used,hideValues)} de ${maskMoney(lim,hideValues)}`:`limite ${maskMoney(lim,hideValues)} · sem uso`}</b></div>
+          <div className="odBar"><i className={pct>=60?"hot":pct>0?"warm":""} style={{width:Math.max(used>0?4:0,Math.round(pct))+"%"}}/></div>
+        </div>}
+      </div><strong>{maskMoney(Number(a.balance)||0,hideValues)}</strong></div>; })}
+    {cards.map(a=><div className="bankRow" key={a.id}><span className="txDot out"><CreditCard size={15}/></span><div className="bankRowInfo"><b>{a.name||"Cartão"}</b><small>{a.available_credit!=null ? `Disponível ${maskMoney(Number(a.available_credit)||0,hideValues)}` : a.institution_name}{a.bill_due_date ? ` · vence ${formatTxDate(a.bill_due_date).slice(0,5)}` : ""}{(()=>{ const x=extraOf(a); return x&&x.bill_close_date&&billDaysLeft(x.bill_close_date)>=0 ? ` · fecha ${formatTxDate(x.bill_close_date).slice(0,5)}` : ""; })()}</small></div><strong>{maskMoney(Number(a.balance)||0,hideValues)}</strong></div>)}
+    {inv.length>0 && <>
+      <button type="button" className="bankRow invToggle" onClick={()=>setOpenInv(o=>!o)} aria-expanded={openInv}>
+        <span className="txDot in"><TrendingUp size={15}/></span>
+        <div className="bankRowInfo"><b>Investimentos</b><small>{inv.length} aplicaç{inv.length===1?"ão":"ões"}{invTotals.invested>0 ? ` · ${invTotals.profit>=0?"rendeu":"perdeu"} ${maskMoney(Math.abs(invTotals.profit),hideValues)}` : ""}</small></div>
+        <strong>{maskMoney(invTotal,hideValues)}</strong>
+        <ChevronDown size={16} className={"invChevron"+(openInv?" open":"")}/>
+      </button>
+      {openInv && <div className="invList">
+        {invTotals.invested>0 && <div className="invSummary">
+          <div><em>Aplicado</em><strong>{maskMoney(invTotals.invested,hideValues)}</strong></div>
+          <div><em>Rendimento</em><strong className={invTotals.profit>=0?"pos":"neg"}>{invTotals.profit>=0?"+":"−"}{maskMoney(Math.abs(invTotals.profit),hideValues)}</strong></div>
+          <div><em>Retorno</em><strong className={invTotals.profit>=0?"pos":"neg"}>{invTotals.profit>=0?"+":"−"}{Math.abs(invTotals.pct).toFixed(2).replace(".",",")}%</strong></div>
+        </div>}
+        {invSorted.map(a=>{ const d = detailOf(a), kind = (d&&d.kind&&INV_KIND[String(d.kind).toUpperCase()]) || INV_KIND[String(a.subtype||"").toUpperCase()] || (d&&d.kind) || a.subtype || "Investimento";
+          const pr = d && d.profit!=null ? Number(d.profit) : null, ap = d && d.invested_amount!=null ? Number(d.invested_amount) : null;
+          const pct = pr!=null && ap>0 ? pr/ap*100 : null, left = d&&d.due_date ? billDaysLeft(d.due_date) : null;
+          return <div className="invItem" key={a.id}>
+            <div className="invTop"><b>{a.name||"Investimento"}</b><strong>{maskMoney(Number(a.balance)||0,hideValues)}</strong></div>
+            <div className="invChips">
+              <span className="invChip kind">{kind}</span>
+              {d&&d.rate_label && <span className="invChip">{d.rate_label}</span>}
+              {d&&d.issuer && <span className="invChip">{d.issuer}</span>}
+              {d&&d.due_date && <span className={"invChip"+(left!=null&&left>=0&&left<=30?" warn":"")}>{left!=null&&left<0?"venceu em ":"vence em "}{formatTxDate(d.due_date)}{left!=null&&left>=0&&left<=30?` · ${left===0?"hoje":left+" dias"}`:""}</span>}
+            </div>
+            {(pr!=null || (d&&(d.last_month_rate!=null||d.last_12m_rate!=null))) && <div className="invFoot">
+              {pr!=null && <span className={pr>=0?"pos":"neg"}>{pr>=0?"▲ +":"▼ −"}{maskMoney(Math.abs(pr),hideValues)}{pct!=null?` (${Math.abs(pct).toFixed(2).replace(".",",")}%)`:""}</span>}
+              {ap!=null && <small>aplicado {maskMoney(ap,hideValues)}</small>}
+              {d.last_month_rate!=null && <small>mês {String(Number(d.last_month_rate).toFixed(2)).replace(".",",")}%</small>}
+              {d.last_12m_rate!=null && <small>12 meses {String(Number(d.last_12m_rate).toFixed(2)).replace(".",",")}%</small>}
+            </div>}
+          </div>; })}
+      </div>}
+    </>}
   </div>;
 }
 const FIN_COLORS = ["#ff6b6b","#f0b429","#4ade80","#60a5fa","#a06bff","#f472b6"];
 // Cor do consumo de um orçamento: verde até 75%, amarelo até 100%, vermelho acima.
 const budgetTone = (pct)=> pct>100 ? "#ff5c5c" : pct>=75 ? "#f0b429" : "#3ecf6a";
-function Dashboard({balance,income,expense,cardBill,manualFields,debtRemaining,fixedTotal,reminders,notes,setPage,openNote,askAI,aiInsight,aiLoading,aiError,aiAvailable,month,setMonth,budgets,goals,hideValues,setHideValues,budgetAvailable,shoppingItems,fixedCount,debtsCount,transactions=[],bankAccounts=[]}){
+function Dashboard({balance,income,expense,cardBill,manualFields,debtRemaining,fixedTotal,reminders,notes,setPage,openNote,askAI,aiInsight,aiLoading,aiError,aiAvailable,month,setMonth,budgets,goals,hideValues,setHideValues,budgetAvailable,shoppingItems,fixedCount,debtsCount,transactions=[],bankAccounts=[],investDetails=[],accountDetails=[]}){
  // Dados reais do mês analisado: entradas/saídas por dia, gastos por categoria e nota de saúde financeira.
  const [yy,mm] = month.split("-").map(Number);
  const daysInMonth = new Date(yy,mm,0).getDate();
@@ -1819,7 +1871,7 @@ function Dashboard({balance,income,expense,cardBill,manualFields,debtRemaining,f
        </div>
      </div>
 
-     <BankAccountsPanel accounts={bankAccounts} hideValues={hideValues}/>
+     <BankAccountsPanel accounts={bankAccounts} hideValues={hideValues} details={investDetails} accountDetails={accountDetails}/>
 
      <div className="mobileListCard">
        <div className="mobileListRow" onClick={()=>setPage("Lembretes Comuns")}>
@@ -1901,7 +1953,7 @@ function Dashboard({balance,income,expense,cardBill,manualFields,debtRemaining,f
       <button className="ghost" onClick={askAI} disabled={aiLoading}>{aiLoading?"Analisando...":(aiInsight?"Analisar de novo →":"Perguntar à IA →")}</button>
     </div>
    </section>
-   {bankAccounts.length>0 && <section style={{marginBottom:16}}><BankAccountsPanel accounts={bankAccounts} hideValues={hideValues}/></section>}
+   {bankAccounts.length>0 && <section style={{marginBottom:16}}><BankAccountsPanel accounts={bankAccounts} hideValues={hideValues} details={investDetails} accountDetails={accountDetails}/></section>}
    <section className="grid2">
     <div className="panel"><div className="panelTitle"><h2>Gastos por categoria</h2><button onClick={()=>setPage("Movimentações")}>Ver extrato</button></div>
       {catList.map(([k,v],i)=><div className="catRow" key={k}><div className="catRowHead"><span><i style={{background:FIN_COLORS[i%FIN_COLORS.length]}}/>{k}</span><b>{money(v)} <small>{Math.round(v/catTotal*100)}%</small></b></div><div className="progress"><i style={{width:(v/catTotal*100)+"%", background:FIN_COLORS[i%FIN_COLORS.length]}}/></div></div>)}
@@ -2241,7 +2293,8 @@ const billsOfCard = (bills,a)=> bills.filter(b=>b.pluggy_account_id===a.pluggy_a
 // fatura atual = a de vencimento mais próximo a partir de hoje (lista já vem da mais nova pra mais antiga)
 const currentBill = (mine)=> mine.filter(b=>b.due_date && billDaysLeft(b.due_date)>=0).slice(-1)[0] || null;
 const previousBill = (mine,cur)=> cur ? mine.filter(b=>b.due_date && b.due_date<cur.due_date)[0] || null : null;
-function Cards({entity,bill,bankCards=[],bills=[]}){
+const addMonthsISO = (iso,k)=>{ const [y,m]=String(iso||remTodayISO()).split("-").map(Number); const d=new Date(y,(m-1)+k,1); return d.getFullYear()+"-"+pad2(d.getMonth()+1)+"-01"; };
+function Cards({entity,bill,bankCards=[],bills=[],installments=[],accountDetails=[]}){
   const {data,add,remove} = entity;
   const [cat,setCat]=useState(""); const [value,setValue]=useState("");
   const submit=()=>{
@@ -2249,6 +2302,17 @@ function Cards({entity,bill,bankCards=[],bills=[]}){
     add({cat,value:Number(value)});
     setCat("");setValue("");
   };
+  // Compras parceladas: restam (total - atual) parcelas, a última cai (restam) meses depois do vencimento da fatura atual do cartão.
+  const inst = installments.map(i=>{
+    const n=Number(i.installment_number)||1, N=Number(i.total_installments)||n, val=Number(i.installment_amount)||0, rem=Math.max(0,N-n);
+    const cur = currentBill(billsOfCard(bills,{pluggy_account_id:i.pluggy_account_id}));
+    const base = (cur&&cur.due_date)||remTodayISO();
+    return {...i, n, N, val, rem, remAmount: val*rem, base, lastISO: addMonthsISO(base, rem)};
+  }).sort((a,b)=>b.remAmount-a.remAmount || a.rem-b.rem);
+  const instMonth = inst.reduce((t,i)=>t+i.val,0), instLeft = inst.reduce((t,i)=>t+i.remAmount,0);
+  const instBase = inst.length ? inst.map(i=>i.base).sort()[0] : remTodayISO();
+  const instAgenda = [0,1,2,3,4,5].map(k=>({k, label: billMonthLabel(addMonthsISO(instBase,k)), total: inst.reduce((t,i)=>t+(i.rem>=k?i.val:0),0)}));
+  const instMax = Math.max(1,...instAgenda.map(x=>x.total));
   return <div className="content">
     {bankCards.length>0
       ? bankCards.map(a=>{
@@ -2256,6 +2320,7 @@ function Cards({entity,bill,bankCards=[],bills=[]}){
           const total = cur && cur.total_amount!=null ? Number(cur.total_amount)||0 : Number(a.balance)||0;
           const dueISO = (cur && cur.due_date) || a.bill_due_date, left = dueISO ? billDaysLeft(dueISO) : null;
           const min = cur && cur.minimum_payment!=null ? cur.minimum_payment : a.minimum_payment;
+          const ex = accountDetails.find(d=>d.pluggy_account_id===a.pluggy_account_id), closeISO = ex && ex.bill_close_date && billDaysLeft(ex.bill_close_date)>=0 ? ex.bill_close_date : null, closeLeft = closeISO ? billDaysLeft(closeISO) : null;
           const delta = cur && prev && Number(prev.total_amount)>0 ? Math.round((Number(cur.total_amount)-Number(prev.total_amount))/Number(prev.total_amount)*100) : null;
           return <div className="cardVisual" key={a.id}>
             <div><span>{a.name||"Cartão"}</span><b>{a.institution_name}</b></div>
@@ -2265,10 +2330,12 @@ function Cards({entity,bill,bankCards=[],bills=[]}){
               {delta!=null && <small className="cardDelta">{delta>0?"▲":delta<0?"▼":"•"} {Math.abs(delta)}% vs. fatura anterior</small>}
             </div>
             <div className="cardChips">
+              {closeISO && <span className={"cardChip"+(closeLeft<=3?" warn":"")}>Fecha {formatTxDate(closeISO).slice(0,5)}{closeLeft===0?" · hoje":closeLeft===1?" · amanhã":" · em "+closeLeft+" dias"}</span>}
               {dueISO && <span className={"cardChip"+(left!=null&&left<=3&&left>=0?" warn":"")}>Vence {formatTxDate(dueISO).slice(0,5)}{left!=null&&left>=0 ? (left===0?" · hoje":left===1?" · amanhã":" · em "+left+" dias") : ""}</span>}
               {min!=null && Number(min)>0 && <span className="cardChip">Mínimo {money(Number(min))}</span>}
               {a.available_credit!=null && <span className="cardChip">Disponível {money(Number(a.available_credit)||0)}</span>}
             </div>
+            {closeISO && closeLeft<=7 && <small className="cardNote">Compras feitas depois do fechamento entram só na próxima fatura.</small>}
           </div>;
         })
       : <div className="cardVisual"><div><span>Libano Card</span><b>•••• 4821</b></div><strong>{money(bill)}</strong><small>Fatura atual</small></div>}
@@ -2295,6 +2362,30 @@ function Cards({entity,bill,bankCards=[],bills=[]}){
             </div>; })}
         </div>;
       })}
+    </div>}
+    {inst.length>0 && <div className="panel instPanel">
+      <div className="panelTitle"><h2>Compras parceladas</h2><span>{inst.length} {inst.length===1?"ativa":"ativas"}</span></div>
+      <div className="instStats">
+        <div><em>Parcelas neste mês</em><strong>{money(instMonth)}</strong></div>
+        <div><em>Ainda a pagar</em><strong>{money(instLeft)}</strong></div>
+      </div>
+      <div className="instAgendaTitle">Comprometido nos próximos meses</div>
+      <div className="billBars instAgenda">
+        {instAgenda.map(x=><div className="billBar" key={x.k} title={billMonthLabel(addMonthsISO(instBase,x.k),true)+": "+money(x.total)}>
+          <b>{x.total>0?compactMoney(x.total):"–"}</b>
+          <i className={x.k===0?"cur":""} style={{height:Math.max(4,Math.round(x.total/instMax*100))+"%"}}/>
+          <small>{x.label}</small>
+        </div>)}
+      </div>
+      {inst.map(i=><div className="instRow" key={i.id}>
+        <span className="txDot out"><CreditCard size={15}/></span>
+        <div className="instInfo">
+          <b>{i.description||"Compra parcelada"}</b>
+          <small>Parcela {i.n} de {i.N}{i.rem>0 ? " · restam "+i.rem : " · última parcela"}</small>
+          <div className="instBar"><i style={{width:Math.round(i.n/i.N*100)+"%"}}/></div>
+        </div>
+        <div className="instVal"><strong>{money(i.val)}</strong><small>{i.rem>0 ? "até "+billMonthLabel(i.lastISO,true) : "quita este mês"}</small></div>
+      </div>)}
     </div>}
     <div className="panel">
       <div className="panelTitle"><h2>Fatura por categoria</h2></div>
