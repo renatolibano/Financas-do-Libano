@@ -42,6 +42,18 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const isoDaysAgo = (n: number) => new Date(Date.now() - n * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 const day = (d: unknown) => (d ? String(d).slice(0, 10) : null);
 const num = (v: unknown): number | null => (v == null || v === "" || Number.isNaN(Number(v)) ? null : Number(v));
+// Taxas dos empréstimos costumam vir em fração (0,0199 = 1,99%); se o número já vier em % (>= 1), mantém.
+const pctRate = (v: unknown): number | null => {
+  const n = num(v);
+  if (n == null || n <= 0) return null;
+  return Math.round((n < 1 ? n * 100 : n) * 100) / 100;
+};
+// soma k meses a uma data AAAA-MM-DD (mantém o dia, ajustando fim de mês)
+const addMonthsDay = (iso: string, k: number): string => {
+  const [y, m, d] = iso.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m - 1 + k + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m - 1 + k, Math.min(d, last))).toISOString().slice(0, 10);
+};
 // "110% do CDI", "12,5% a.a.", "IPCA + 6%" a partir do que a Pluggy manda (só monta o texto se houver taxa).
 const rateLabel = (inv: any): string | null => {
   const rate = num(inv.rate) ?? num(inv.fixedAnnualRate);
@@ -328,6 +340,7 @@ Deno.serve(async (req) => {
     let txOk = true;
     let cardOk = true;
     const cardRows: Record<string, unknown>[] = [];
+    const detailTxRows: Record<string, unknown>[] = []; // detalhes das movimentações da conta → transaction_details
     const installRows: Record<string, unknown>[] = []; // compras parceladas ativas (parcela da fatura atual) → card_installments
     const billRows: Record<string, unknown>[] = [];
     const billHistory: Record<string, unknown>[] = []; // faturas (atual + anteriores) → tabela card_bills
@@ -408,6 +421,32 @@ Deno.serve(async (req) => {
         continue;
       }
 
+      // Detalhes extras de cada movimentação (só as que trazem algo útil ou estão pendentes → tabela transaction_details).
+      for (const tx of txs) {
+        const isIn = tx.type === "CREDIT" || (tx.type == null && tx.amount > 0);
+        const pay = tx.paymentData || {};
+        const who = isIn ? pay.payer : pay.receiver;
+        const merchant = tx.merchant?.businessName || tx.merchant?.name || null;
+        const method = String(pay.paymentMethod || tx.operationType || "").toUpperCase() || null;
+        const reason = pay.reason ? String(pay.reason).slice(0, 200) : null;
+        const counterparty = who?.name ? String(who.name).slice(0, 120) : null;
+        const pending = String(tx.status || "").toUpperCase() === "PENDING";
+        if (!pending && !merchant && !method && !counterparty && !reason) continue;
+        detailTxRows.push({
+          user_id: user.id,
+          bank_connection_id: connection.id,
+          pluggy_transaction_id: tx.id,
+          tx_date: day(tx.date),
+          status: pending ? "PENDING" : "POSTED",
+          merchant_name: merchant,
+          payment_method: method,
+          counterparty_name: counterparty,
+          reason,
+          balance_after: num(tx.balance),
+          updated_at: nowIso,
+        });
+      }
+
       const rows = txs.map((tx) => {
         const isCredit = tx.type === "CREDIT" || (tx.type == null && tx.amount > 0);
         return {
@@ -435,6 +474,19 @@ Deno.serve(async (req) => {
           txOk = false;
         } else {
           imported += inserted?.length || 0;
+        }
+      }
+    }
+
+    // Detalhes das movimentações (opcional: se a tabela transaction_details não existir, só registra o erro).
+    // Os "pendentes" são refeitos a cada sincronização: ao serem confirmados pelo banco, deixam de aparecer como pendentes.
+    if (txOk) {
+      const { error: tdDelErr } = await supabaseClient.from("transaction_details").delete().eq("bank_connection_id", connection.id).eq("status", "PENDING");
+      if (tdDelErr) console.error("Erro ao limpar transaction_details:", tdDelErr);
+      else {
+        for (let i = 0; i < detailTxRows.length; i += INSERT_CHUNK) {
+          const { error: tdErr } = await supabaseClient.from("transaction_details").upsert(detailTxRows.slice(i, i + INSERT_CHUNK), { onConflict: "pluggy_transaction_id" });
+          if (tdErr) { console.error("Erro ao salvar transaction_details:", tdErr); break; }
         }
       }
     }
@@ -497,6 +549,40 @@ Deno.serve(async (req) => {
         const { error: dErr } = await supabaseClient.from("debts").upsert(debtRows, { onConflict: "pluggy_id" });
         if (dErr) console.error("Erro ao salvar debts:", dErr);
         else debtsCount = debtRows.length;
+      }
+
+      // Detalhes de cada empréstimo (parcelas, juros, CET, saldo). Opcional: se a tabela loan_details não existir, só registra o erro.
+      const loanDetailRows = loans.filter((l: any) => Number(l.contractAmount) > 0).map((l: any) => {
+        const ins = l.installments || {}, ir = (Array.isArray(l.interestRates) ? l.interestRates[0] : null) || {};
+        const paidN = num(ins.paidInstallments);
+        const firstDue = day(l.firstInstallmentDueDate);
+        const monthly = /MENS|MONTH/i.test(String(l.installmentPeriodicity || ""));
+        return {
+          user_id: user.id,
+          bank_connection_id: connection.id,
+          pluggy_id: l.id,
+          contract_number: l.contractNumber ? String(l.contractNumber) : null,
+          contract_date: day(l.contractDate || l.date),
+          first_due_date: firstDue,
+          next_due_date: monthly && firstDue && paidN != null ? addMonthsDay(firstDue, paidN) : null,
+          end_date: day(l.dueDate),
+          installments_total: num(ins.totalNumberOfInstallments),
+          installments_paid: paidN,
+          installments_remaining: num(ins.contractRemainingNumber ?? ins.dueInstallments),
+          installments_overdue: num(ins.pastDueInstallments),
+          outstanding_balance: num(l.payments?.contractOutstandingBalance ?? l.contractOutstandingBalance),
+          contract_amount: num(l.contractAmount),
+          interest_rate: pctRate(ir.preFixedRate ?? ir.postFixedRate ?? ir.rate),
+          rate_periodicity: ir.taxPeriodicity ? String(ir.taxPeriodicity).toUpperCase() : null,
+          rate_kind: ir.taxType ? String(ir.taxType).toUpperCase() : null,
+          cet: pctRate(l.CET),
+          periodicity: l.installmentPeriodicity ? String(l.installmentPeriodicity).toUpperCase() : null,
+          updated_at: nowIso,
+        };
+      });
+      if (loanDetailRows.length) {
+        const { error: ldErr } = await supabaseClient.from("loan_details").upsert(loanDetailRows, { onConflict: "pluggy_id" });
+        if (ldErr) console.error("Erro ao salvar loan_details:", ldErr);
       }
     } catch (err) {
       console.error("Pluggy loans error:", err);

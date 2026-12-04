@@ -675,6 +675,10 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
   const investDetails = useEntity("investment_details", [], session);
   // Cheque especial e fechamento da fatura — preenchida pela função pluggy-sync.
   const accountDetails = useEntity("account_details", [], session);
+  // Detalhes das movimentações do banco (pendente, estabelecimento, Pix…) — só carrega quando a aba Movimentações é aberta, e só os últimos 4 meses.
+  const txDetails = useEntity("transaction_details", [], session, "asc", {enabled: visitedPages.has("Movimentações"), gteColumn: "tx_date", gteValue: isoAddDays(todayISO(), -120)});
+  // Detalhes dos empréstimos (parcelas, juros, CET, saldo devedor) — só carrega quando a aba Dívidas é aberta.
+  const loanDetails = useEntity("loan_details", [], session, "asc", {enabled: visitedPages.has("Dívidas")});
   // Livros e PDFs de estudo carregam cover_thumb (capa em JPEG base64) pra
   // cada item já na listagem — então, igual Treino/Filmes/Jogos, adiamos a
   // primeira busca até a pessoa entrar numa aba que realmente usa esses
@@ -1400,9 +1404,9 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
       <header><div><h1>{page}</h1><p>{new Date().toLocaleDateString("pt-BR",{weekday:"long",day:"2-digit",month:"long"})}</p></div>{page==="Visão Geral" && currentHeaderQuote && <div className="headerQuote"><span className="headerQuoteMark headerQuoteMarkOpen">&ldquo;</span><span className="headerQuoteText">{currentHeaderQuote}</span><span className="headerQuoteMark headerQuoteMarkClose">&rdquo;</span></div>}<div className="headerActions"><div className="notifWrap"><button className="notifBellBtn" title="Novidades do app" onClick={()=>{ setShowUpdatesModal(true); appUpdates.refresh(); }}><Megaphone size={19}/>{unseenUpdatesCount>0 && <span className="notifBadge">{unseenUpdatesCount>9?"9+":unseenUpdatesCount}</span>}</button></div><NotificationsBell items={notifItems} goTo={goTo}/>{page==="Visão Geral" && <button className="add" onClick={()=>setShowOverviewEdit(true)}><Pencil size={17}/> Editar valores</button>}</div></header>
 
       {page==="Visão Geral" && <Dashboard balance={effectiveBalance} income={effectiveIncome} expense={effectiveExpense} cardBill={effectiveCardBill} manualFields={overview} debtRemaining={debtRemaining} fixedTotal={fixedTotal} reminders={reminders.data} notes={notes.data} setPage={setPage} openNote={(id)=>{ setOpenNoteId(id); setPage("Notas"); }} askAI={askAI} aiInsight={aiInsight} aiLoading={aiLoading} aiError={aiError} aiAvailable={aiAvailable} month={selectedMonth} setMonth={setSelectedMonth} budgets={budgets.data} goals={goals.data} hideValues={hideValues} setHideValues={setHideValues} budgetAvailable={budgetAvailable} shoppingItems={shoppingItems.data} fixedCount={fixed.data.length} debtsCount={debts.data.length} transactions={monthTransactions} bankAccounts={bankAccounts.data} investDetails={investDetails.data} accountDetails={accountDetails.data}/>}
-      {page==="Movimentações" && <Transactions entity={transactions} session={session} bankAvailable={cloudConfigured && !!session} onImported={()=>{ transactions.refresh(); bankAccounts.refresh(); cardPurchases.refresh(); cardBills.refresh(); cardInstallments.refresh(); investDetails.refresh(); accountDetails.refresh(); debts.refresh(); }}/>}
+      {page==="Movimentações" && <Transactions entity={transactions} details={txDetails.data} session={session} bankAvailable={cloudConfigured && !!session} onImported={()=>{ transactions.refresh(); bankAccounts.refresh(); cardPurchases.refresh(); cardBills.refresh(); cardInstallments.refresh(); investDetails.refresh(); accountDetails.refresh(); txDetails.refresh(); loanDetails.refresh(); debts.refresh(); }}/>}
       {page==="Pagamentos Fixos" && <Fixed entity={fixed} total={fixedTotal}/>}
-      {page==="Dívidas" && <Debts entity={debts} remaining={debtRemaining}/>}
+      {page==="Dívidas" && <Debts entity={debts} remaining={debtRemaining} details={loanDetails.data}/>}
       {page==="Cartões" && <Cards entity={cardPurchases} bill={hasBankCards ? bankSum("CREDIT") : cardBill} bankCards={bankAccounts.data.filter(a=>a.type==="CREDIT")} bills={cardBills.data} installments={cardInstallments.data} accountDetails={accountDetails.data}/>}
       {page==="Orçamento" && <Budgets entity={budgets} transactions={monthTransactions} month={selectedMonth}/>}
       {page==="Metas" && <Goals entity={goals} session={session}/>}
@@ -2015,7 +2019,10 @@ function OverviewEditModal({overview, auto, onSave, onClose}){
     <button className="primary" type="submit">Salvar</button>
   </form></div>;
 }
-function Transactions({entity,session,bankAvailable,onImported}){
+const PAY_METHOD = { PIX:"Pix", TED:"TED", DOC:"DOC", BOLETO:"Boleto", TRANSFER:"Transferência", TRANSFERENCIA:"Transferência", CARD:"Cartão", DEBIT:"Débito", CREDIT:"Crédito", DEBIT_CARD:"Débito", CREDIT_CARD:"Crédito", WITHDRAWAL:"Saque", DEPOSIT:"Depósito", FEE:"Tarifa", TARIFA:"Tarifa" };
+const payMethodLabel = (m)=>{ const k = String(m||"").toUpperCase().replace(/\s+/g,"_"); const t = String(m||"").replace(/_/g," ").toLowerCase(); return PAY_METHOD[k] || (t.charAt(0).toUpperCase()+t.slice(1)); };
+function Transactions({entity,details=[],session,bankAvailable,onImported}){
+  const dmap = {}; details.forEach(d=>{ dmap[d.pluggy_transaction_id]=d; });
   const { data, add: onAdd, remove: onDelete, loadMonth, loadedMonths, loadingAny, cloud } = entity;
   const [desc,setDesc]=useState(""); const [cat,setCat]=useState(""); const [value,setValue]=useState(""); const [type,setType]=useState("out");
   const [q,setQ]=useState(""); const [flt,setFlt]=useState("all");
@@ -2078,7 +2085,14 @@ function Transactions({entity,session,bankAvailable,onImported}){
       const k=String(x.date||"").slice(0,10);
       const head = k!==prev ? <div className="txDayHead" key={"h"+x.id}>{dayLabel(x.date)}</div> : null;
       prev=k;
-      return [head, <div className="transaction" key={x.id}><div className="txMain"><span className={"txDot "+(x.type==="in"?"in":"out")}>{x.type==="in"?<ArrowUp size={15}/>:<ArrowDown size={15}/>}</span><div><b>{x.desc}</b><small>{x.cat||"Sem categoria"} · {formatTxDate(x.date)}{x.source==="pluggy" && " · importado do banco"}</small></div></div><strong className={x.type==="in"?"positive":"negative"}>{x.type==="in"?"+":"-"} {money(x.value)}</strong><button onClick={()=>onDelete(x.id)}><Trash2 size={16}/></button></div>];
+      return [head, <div className="transaction" key={x.id}><div className="txMain"><span className={"txDot "+(x.type==="in"?"in":"out")}>{x.type==="in"?<ArrowUp size={15}/>:<ArrowDown size={15}/>}</span>{(()=>{ const d = x.pluggy_transaction_id ? dmap[x.pluggy_transaction_id] : null; return <div><b>{x.desc}{d&&d.status==="PENDING" && <em className="txPending">Pendente</em>}</b><small>{x.cat||"Sem categoria"} · {formatTxDate(x.date)}{x.source==="pluggy" && " · importado do banco"}</small>
+        {d && (d.payment_method||d.counterparty_name||(d.merchant_name&&d.merchant_name!==x.desc)||d.reason) && <div className="txDetail">
+          {d.payment_method && <span className="txChip">{payMethodLabel(d.payment_method)}</span>}
+          {d.counterparty_name && <span className="txWho">{x.type==="in"?"de ":"para "}{d.counterparty_name}</span>}
+          {d.merchant_name && d.merchant_name!==x.desc && <span className="txWho">{d.merchant_name}</span>}
+          {d.reason && <span className="txReason">“{d.reason}”</span>}
+        </div>}
+      </div>; })()}</div><strong className={x.type==="in"?"positive":"negative"}>{x.type==="in"?"+":"-"} {money(x.value)}</strong><button onClick={()=>onDelete(x.id)}><Trash2 size={16}/></button></div>];
     }); })()}
     {shown.length===0 && <p className="emptyHint">{data.length===0 ? "Nenhuma movimentação por aqui ainda." : "Nada encontrado com esse filtro."}</p>}
     {cloud && <button className="ghost" style={{marginTop:10}} disabled={loadingAny} onClick={loadOlder}>{loadingAny ? "Carregando..." : `Carregar ${olderLabel}`}</button>}
@@ -2228,7 +2242,9 @@ function Fixed({entity,total}){
   </div>
 }
 
-function Debts({entity,remaining}){
+// Juros/CET dos empréstimos: "1,99% a.m." / "28,5% a.a."
+const loanPct = (v)=> String(Number(v).toFixed(2)).replace(".",",").replace(/,00$/,"").replace(/(,\d)0$/,"$1");
+function Debts({entity,remaining,details=[]}){
   const {data,add,remove,update} = entity;
   const [name,setName]=useState(""); const [total,setTotal]=useState(""); const [next,setNext]=useState("");
   const [openMenuId,setOpenMenuId]=useState(null);
@@ -2276,6 +2292,26 @@ function Debts({entity,remaining}){
         >
           <div className="progress" style={{marginTop:14}}><i style={{width:pct+"%"}}/></div>
           <div className="debtNumbers"><span>Pago <b>{money(x.paid)}</b></span><span>Restante <b>{money(x.total-x.paid)}</b></span><span>{pct}%</span></div>
+          {(()=>{ const d = x.pluggy_id ? details.find(y=>y.pluggy_id===x.pluggy_id) : null; if(!d) return null;
+            const N=Number(d.installments_total)||0, paidN=Number(d.installments_paid)||0, over=Number(d.installments_overdue)||0, remN = d.installments_remaining!=null ? Number(d.installments_remaining) : (N?Math.max(0,N-paidN):null);
+            const rateTxt = d.interest_rate!=null ? loanPct(d.interest_rate)+"% "+(String(d.rate_periodicity||"").startsWith("MENS")?"a.m.":String(d.rate_periodicity||"").startsWith("ANUAL")?"a.a.":"") : null;
+            const tiles = [
+              N>0 && ["Parcelas", `${paidN} de ${N} pagas`],
+              remN!=null && N>0 && ["Restam", `${remN} parcela${remN===1?"":"s"}`],
+              over>0 && ["Em atraso", `${over} parcela${over===1?"":"s"}`, "bad"],
+              d.outstanding_balance!=null && ["Saldo devedor", money(Number(d.outstanding_balance)||0)],
+              rateTxt && ["Juros", rateTxt.trim()],
+              d.cet!=null && ["CET", loanPct(d.cet)+"% a.a."],
+              d.next_due_date && ["Próxima parcela", formatTxDate(d.next_due_date)+(billDaysLeft(d.next_due_date)>=0?` · em ${billDaysLeft(d.next_due_date)} dias`:"")],
+              d.end_date && ["Quita em", billMonthLabel(d.end_date,true)],
+            ].filter(Boolean);
+            if(!tiles.length) return null;
+            return <div className="loanDetail">
+              {N>0 && N<=48 && <div className="loanDots" aria-label={`${paidN} de ${N} parcelas pagas`}>
+                {Array.from({length:N},(_,i)=><i key={i} className={i<paidN?"paid":i<paidN+over?"late":""}/>)}
+              </div>}
+              <div className="loanGrid">{tiles.map(([k,v,tone])=><div key={k} className={tone||""}><em>{k}</em><b>{v}</b></div>)}</div>
+            </div>; })()}
         </ReminderCard>;
       })}
       {data.length===0 && <p className="emptyHint">Nenhuma dívida cadastrada ainda.</p>}

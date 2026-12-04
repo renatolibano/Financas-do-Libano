@@ -1605,3 +1605,73 @@ do $$ declare t text; begin foreach t in array array['account_details'] loop
  execute format('create policy "delete_own_%1$s" on %1$s for delete using(auth.uid()=user_id)',t);
 end loop; end $$;
 
+
+-- Atualização: detalhes das movimentações do banco (pendente, estabelecimento, forma de pagamento, quem pagou/recebeu)
+-- trazidos da Pluggy pela função pluggy-sync. Rode só este bloco no SQL Editor do Supabase.
+create table if not exists transaction_details (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  bank_connection_id uuid references bank_connections(id) on delete cascade,
+  pluggy_transaction_id text not null unique,
+  tx_date date,
+  status text,
+  merchant_name text,
+  payment_method text,
+  counterparty_name text,
+  reason text,
+  balance_after numeric,
+  updated_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+create index if not exists transaction_details_date_idx on transaction_details(user_id, tx_date desc);
+alter table transaction_details enable row level security;
+do $$ declare t text; begin foreach t in array array['transaction_details'] loop
+ execute format('drop policy if exists "select_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "insert_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "update_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "delete_own_%1$s" on %1$s',t);
+ execute format('create policy "select_own_%1$s" on %1$s for select using(auth.uid()=user_id)',t);
+ execute format('create policy "insert_own_%1$s" on %1$s for insert with check(auth.uid()=user_id)',t);
+ execute format('create policy "update_own_%1$s" on %1$s for update using(auth.uid()=user_id)',t);
+ execute format('create policy "delete_own_%1$s" on %1$s for delete using(auth.uid()=user_id)',t);
+end loop; end $$;
+
+
+-- Atualização: detalhes dos empréstimos/financiamentos (parcelas, juros, CET, saldo devedor) trazidos da Pluggy pela
+-- função pluggy-sync. Rode só este bloco no SQL Editor do Supabase.
+create table if not exists loan_details (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  bank_connection_id uuid references bank_connections(id) on delete cascade,
+  pluggy_id text not null unique,
+  contract_number text,
+  contract_date date,
+  first_due_date date,
+  next_due_date date,
+  end_date date,
+  installments_total int,
+  installments_paid int,
+  installments_remaining int,
+  installments_overdue int,
+  outstanding_balance numeric,
+  contract_amount numeric,
+  interest_rate numeric,
+  rate_periodicity text,
+  rate_kind text,
+  cet numeric,
+  periodicity text,
+  updated_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+alter table loan_details enable row level security;
+do $$ declare t text; begin foreach t in array array['loan_details'] loop
+ execute format('drop policy if exists "select_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "insert_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "update_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "delete_own_%1$s" on %1$s',t);
+ execute format('create policy "select_own_%1$s" on %1$s for select using(auth.uid()=user_id)',t);
+ execute format('create policy "insert_own_%1$s" on %1$s for insert with check(auth.uid()=user_id)',t);
+ execute format('create policy "update_own_%1$s" on %1$s for update using(auth.uid()=user_id)',t);
+ execute format('create policy "delete_own_%1$s" on %1$s for delete using(auth.uid()=user_id)',t);
+end loop; end $$;
+

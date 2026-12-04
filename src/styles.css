@@ -3452,3 +3452,23 @@ body:has(.mobileTabBarPanel.open):has(.abMini:not(.muMini)) .muMini{bottom:206px
 .cardVisual .cardNote{display:block;margin-top:2px;font-size:11.5px;font-weight:600;opacity:.85;line-height:1.35}
 .bankRowInfo .odTop b{display:inline;white-space:normal;overflow:visible;text-overflow:clip}
 .bankRowInfo .odTop span{display:inline}
+
+/* ===== Movimentações: pendente, forma de pagamento e quem pagou/recebeu ===== */
+.transaction .txPending{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;font-style:normal;font-size:10.5px;font-weight:800;letter-spacing:.2px;vertical-align:middle;background:color-mix(in srgb,#f0b429 22%,transparent);color:#f0b429}
+.txDetail{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:6px}
+.txChip{padding:2px 9px;border-radius:999px;background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent);font-size:10.5px;font-weight:800}
+.txWho{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-2);font-size:11.5px;font-weight:600}
+.txReason{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-2);font-size:11.5px;font-style:italic}
+
+/* ===== Dívidas: detalhes do empréstimo do banco ===== */
+.loanDetail{margin-top:14px;padding-top:14px;border-top:1px solid var(--border-soft)}
+.loanDots{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:12px}
+.loanDots i{width:10px;height:10px;border-radius:3px;background:var(--bg-surface-3);box-shadow:inset 0 0 0 1px var(--border-soft)}
+.loanDots i.paid{background:linear-gradient(135deg,var(--accent-2),var(--accent-dark));box-shadow:none}
+.loanDots i.late{background:#ff5c5c;box-shadow:none}
+.loanGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.loanGrid>div{padding:10px 12px;border-radius:12px;background:var(--bg-surface-3);min-width:0}
+.loanGrid em{display:block;font-style:normal;font-size:10.5px;font-weight:700;color:var(--text-2);margin-bottom:3px}
+.loanGrid b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.loanGrid>div.bad{background:color-mix(in srgb,#ff5c5c 16%,transparent)}
+.loanGrid>div.bad b{color:#ff6b6b}
