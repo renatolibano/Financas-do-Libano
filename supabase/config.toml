@@ -3,3 +3,6 @@ verify_jwt = false
 
 [functions.note-ai]
 verify_jwt = false
+
+[functions.pluggy-webhook]
+verify_jwt = false

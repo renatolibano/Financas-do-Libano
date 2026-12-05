@@ -14,6 +14,9 @@ const PLUGGY_CLIENT_ID = Deno.env.get("PLUGGY_CLIENT_ID");
 const PLUGGY_CLIENT_SECRET = Deno.env.get("PLUGGY_CLIENT_SECRET");
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY");
+// Com o segredo configurado, as conexões novas já nascem avisando a função pluggy-webhook quando o banco atualiza.
+const PLUGGY_WEBHOOK_SECRET = Deno.env.get("PLUGGY_WEBHOOK_SECRET");
+const WEBHOOK_URL = PLUGGY_WEBHOOK_SECRET && SUPABASE_URL ? `${SUPABASE_URL}/functions/v1/pluggy-webhook?token=${PLUGGY_WEBHOOK_SECRET}` : null;
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -91,7 +94,7 @@ Deno.serve(async (req) => {
       body: JSON.stringify({
         clientUserId: user.id,
         ...(itemId ? { itemId } : {}),
-        options: { avoidDuplicates: true },
+        options: { avoidDuplicates: true, ...(WEBHOOK_URL ? { webhookUrl: WEBHOOK_URL } : {}) },
       }),
     });
     if (!tokenRes.ok) {

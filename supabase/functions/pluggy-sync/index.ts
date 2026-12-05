@@ -14,6 +14,11 @@ const PLUGGY_CLIENT_ID = Deno.env.get("PLUGGY_CLIENT_ID");
 const PLUGGY_CLIENT_SECRET = Deno.env.get("PLUGGY_CLIENT_SECRET");
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY");
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+// Endereço que a Pluggy chama quando um item é atualizado (função pluggy-webhook). Só existe se o segredo estiver configurado.
+const PLUGGY_WEBHOOK_URL = Deno.env.get("PLUGGY_WEBHOOK_SECRET") && SUPABASE_URL
+  ? `${SUPABASE_URL}/functions/v1/pluggy-webhook?token=${Deno.env.get("PLUGGY_WEBHOOK_SECRET")}`
+  : null;
 
 // Histórico buscado na primeira sincronização (a Pluggy guarda até 12 meses) e janela
 // das sincronizações seguintes (só o recente, com folga pra movimentações que mudam de status).
@@ -104,18 +109,29 @@ Deno.serve(async (req) => {
 
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) return json({ error: "Não autenticado." }, 401);
+    const body = await req.json().catch(() => ({}));
 
-    // Cliente "como o usuário" — RLS garante que só lê/escreve os próprios dados
-    const supabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-      global: { headers: { Authorization: authHeader } },
-    });
-    const {
-      data: { user },
-      error: userError,
-    } = await supabaseClient.auth.getUser();
-    if (userError || !user) return json({ error: "Sessão inválida." }, 401);
+    // Dois jeitos de chamar: (a) o app, com a sessão do usuário — o RLS garante que só mexe nos próprios dados;
+    // (b) a função pluggy-webhook, com a chave de serviço e o userId que ela achou no banco (atualização automática).
+    let supabaseClient: any;
+    let user: any;
+    if (SUPABASE_SERVICE_ROLE_KEY && authHeader === `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`) {
+      if (!body.userId) return json({ error: "userId é obrigatório." }, 400);
+      supabaseClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+      user = { id: String(body.userId) };
+    } else {
+      supabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        global: { headers: { Authorization: authHeader } },
+      });
+      const {
+        data: { user: authUser },
+        error: userError,
+      } = await supabaseClient.auth.getUser();
+      if (userError || !authUser) return json({ error: "Sessão inválida." }, 401);
+      user = authUser;
+    }
 
-    const { itemId, refresh } = await req.json(); // refresh: true = pede à Pluggy pra consultar o banco de novo (botão "Atualizar saldos")
+    const { itemId, refresh } = body; // refresh: true = pede à Pluggy pra consultar o banco de novo (botão "Atualizar saldos")
     if (!itemId) return json({ error: "itemId é obrigatório." }, 400);
 
     // 1) Autentica na Pluggy
@@ -148,7 +164,7 @@ Deno.serve(async (req) => {
     let refreshState: "none" | "requested" | "failed" = "none";
     if (refresh === true && !["UPDATING", "LOGIN_IN_PROGRESS"].includes(item.status)) {
       try {
-        const pr = await fetch(`https://api.pluggy.ai/items/${itemId}`, { method: "PATCH", headers: pluggyHeaders, body: "{}" });
+        const pr = await fetch(`https://api.pluggy.ai/items/${itemId}`, { method: "PATCH", headers: pluggyHeaders, body: JSON.stringify(PLUGGY_WEBHOOK_URL ? { webhookUrl: PLUGGY_WEBHOOK_URL } : {}) });
         if (pr.ok) {
           const upd = await pr.json().catch(() => null);
           if (upd?.id) item = upd;

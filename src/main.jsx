@@ -679,6 +679,20 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
   const txDetails = useEntity("transaction_details", [], session, "asc", {enabled: visitedPages.has("Movimentações"), gteColumn: "tx_date", gteValue: isoAddDays(todayISO(), -120)});
   // Detalhes dos empréstimos (parcelas, juros, CET, saldo devedor) — só carrega quando a aba Dívidas é aberta.
   const loanDetails = useEntity("loan_details", [], session, "asc", {enabled: visitedPages.has("Dívidas")});
+  // Atualização automática do banco (webhook da Pluggy): quem sincroniza é o servidor, então ao VOLTAR pro app (aba/janela visível
+  // de novo) relê os dados bancários — no máx. 1x a cada 5 min e só se já houver banco conectado. Não mexe nas movimentações.
+  const lastBankPullRef = useRef(0);
+  useEffect(()=>{
+    const pull = ()=>{
+      if(document.visibilityState!=="visible" || !session || bankAccounts.data.length===0) return;
+      if(Date.now()-lastBankPullRef.current < 5*60*1000) return;
+      lastBankPullRef.current = Date.now();
+      bankAccounts.refresh(); cardBills.refresh(); cardPurchases.refresh(); cardInstallments.refresh(); investDetails.refresh(); accountDetails.refresh(); debts.refresh();
+    };
+    lastBankPullRef.current = lastBankPullRef.current || Date.now(); // a abertura do app já buscou tudo
+    document.addEventListener("visibilitychange", pull);
+    return ()=>document.removeEventListener("visibilitychange", pull);
+  });
   // Livros e PDFs de estudo carregam cover_thumb (capa em JPEG base64) pra
   // cada item já na listagem — então, igual Treino/Filmes/Jogos, adiamos a
   // primeira busca até a pessoa entrar numa aba que realmente usa esses
