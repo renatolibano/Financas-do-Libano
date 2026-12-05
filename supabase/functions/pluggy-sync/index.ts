@@ -81,6 +81,29 @@ const ddmm = (d: unknown) => {
 };
 
 // Busca todas as páginas de uma listagem da Pluggy (results + next).
+// Registra, na conta da Pluggy, o aviso "item/updated" apontando pra função pluggy-webhook. Conexões como o MeuPluggy não aceitam
+// webhook por item nem pedido de atualização pela API, então é esse aviso da conta que traz os dados novos quando a Pluggy atualiza.
+// Só faz algo se o segredo do webhook estiver configurado; qualquer falha é só registrada (nunca derruba a sincronização).
+async function ensureAccountWebhook(headers: Record<string, string>) {
+  if (!PLUGGY_WEBHOOK_URL) return;
+  try {
+    const list = await fetch("https://api.pluggy.ai/webhooks", { headers });
+    if (list.ok) {
+      const j = await list.json().catch(() => null);
+      const arr = Array.isArray(j) ? j : j?.results;
+      if (Array.isArray(arr) && arr.some((w: any) => w?.url === PLUGGY_WEBHOOK_URL)) return;
+    }
+    const res = await fetch("https://api.pluggy.ai/webhooks", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ event: "item/updated", url: PLUGGY_WEBHOOK_URL }),
+    });
+    if (!res.ok) console.error("Pluggy webhook register error:", res.status, await res.text());
+  } catch (err) {
+    console.error("Pluggy webhook register error:", err);
+  }
+}
+
 async function fetchAll(url: string, headers: Record<string, string>, maxPages = 10) {
   const out: any[] = [];
   let next: string | null = url;
@@ -161,8 +184,9 @@ Deno.serve(async (req) => {
     if (!item) return json({ error: "Não foi possível encontrar essa conexão bancária." }, 502);
     // 2.1) Atualização sob demanda: sem isso a gente só relê o que a Pluggy já tinha guardado (que pode estar velho).
     // PATCH /items/{id} manda a Pluggy buscar dados novos no banco; logo abaixo esperamos ela terminar.
-    let refreshState: "none" | "requested" | "failed" = "none";
+    let refreshState: "none" | "requested" | "failed" | "unsupported" = "none";
     let refreshError: string | null = null; // motivo devolvido pela Pluggy quando o pedido de atualização é recusado
+    if (refresh === true) await ensureAccountWebhook(pluggyHeaders);
     if (refresh === true && !["UPDATING", "LOGIN_IN_PROGRESS"].includes(item.status)) {
       try {
         const patchItem = (payload: Record<string, unknown>) =>
@@ -184,6 +208,8 @@ Deno.serve(async (req) => {
           if (pr.status === 409 || /updating|already|em andamento/i.test(String(msg))) {
             refreshState = "requested"; // a Pluggy já está atualizando esse item: só espera terminar
             item = (await getItem()) || item;
+          } else if (/meupluggy|cant be updated|can't be updated|cannot be updated/i.test(String(msg))) {
+            refreshState = "unsupported"; // MeuPluggy: a atualização é feita pela própria Pluggy; só lemos o que ela já tem
           } else {
             refreshState = "failed"; // segue com os dados que a Pluggy já tem
             refreshError = `${pr.status}: ${String(msg).slice(0, 240)}`;

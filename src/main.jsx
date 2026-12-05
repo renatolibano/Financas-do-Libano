@@ -2187,6 +2187,8 @@ function BankConnect({onImported}){
         setMessage({type:"warn", title:"O banco ainda está respondendo", text:`Mostrei o que já estava disponível (${r.balances} contas, cartões e investimentos). ${many?"Alguma conexão ainda está":"A conexão ainda está"} carregando — toque em Atualizar saldos de novo em alguns minutos.`});
       }else if(r.errors.length){
         setMessage({type:"warn", title:"Atualizado com avisos", text:r.errors.join(" · ")});
+      }else if(r.refreshUnsupported>0 && r.refreshFailed===0){
+        setMessage({type:"info", title: r.refreshUnsupported===r.connections ? "Dados lidos da Pluggy" : "Atualizado — parte já está em dia", text:`${many?"Alguma conexão (MeuPluggy) não aceita":"O MeuPluggy não aceita"} pedido de atualização pelo app, então mostrei o que a Pluggy já tem (${r.balances} contas, cartões e investimentos). A atualização acontece do lado do MeuPluggy; quando ela ocorrer, o app lê os dados novos sozinho.`});
       }else if(r.refreshFailed>0){
         setMessage({type:"warn", title:"Dados relidos, mas não renovados", text:"A Pluggy não conseguiu pedir dados novos ao banco agora, então os valores podem estar um pouco antigos."+(r.refreshDetails&&r.refreshDetails.length?" Motivo informado: "+r.refreshDetails.join(" · ")+".":"")+" Tente de novo mais tarde."});
       }else{
@@ -2211,9 +2213,9 @@ function BankConnect({onImported}){
     </div>
     {refreshing && <div className="bankHint" role="status"><i/><span>Pedindo dados novos ao banco… isso pode levar até 1 minuto.</span></div>}
     {message && <div className={"bankMsg "+(message.type||"success")} role="status">
-      <span className="bankMsgIcon">{message.type==="error"?<AlertTriangle size={17}/>:message.type==="warn"?<Hourglass size={17}/>:<CheckCircle2 size={17}/>}</span>
+      <span className="bankMsgIcon">{message.type==="error"?<AlertTriangle size={17}/>:message.type==="warn"?<Hourglass size={17}/>:message.type==="info"?<Info size={17}/>:<CheckCircle2 size={17}/>}</span>
       <div>
-        <b>{message.title || (message.type==="error"?"Não deu certo":message.type==="warn"?"Atenção":"Tudo certo")}</b>
+        <b>{message.title || (message.type==="error"?"Não deu certo":message.type==="warn"?"Atenção":message.type==="info"?"Informação":"Tudo certo")}</b>
         <span className="bankMsgText">{message.text}</span>
       </div>
       <button className="bankMsgX" onClick={()=>setMessage(null)} aria-label="Fechar aviso"><X size={14}/></button>

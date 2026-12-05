@@ -3360,6 +3360,7 @@ body:has(.mobileTabBarPanel.open):has(.abMini:not(.muMini)) .muMini{bottom:206px
 .bankMsg{--tone:#3ecf6a;display:flex;align-items:flex-start;gap:12px;margin-top:12px;padding:12px 10px 12px 14px;border-radius:14px;border:1px solid color-mix(in srgb,var(--tone) 38%,transparent);background:color-mix(in srgb,var(--tone) 11%,transparent);animation:bankMsgIn .22s ease both}
 .bankMsg.warn{--tone:#f0b429}
 .bankMsg.error{--tone:#ff5c5c}
+.bankMsg.info{--tone:#5b9bff}
 @keyframes bankMsgIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 .bankMsgIcon{flex:0 0 auto;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:color-mix(in srgb,var(--tone) 20%,transparent);color:var(--tone)}
 .bankMsg>div{flex:1;min-width:0}
