@@ -162,9 +162,14 @@ Deno.serve(async (req) => {
     // 2.1) Atualização sob demanda: sem isso a gente só relê o que a Pluggy já tinha guardado (que pode estar velho).
     // PATCH /items/{id} manda a Pluggy buscar dados novos no banco; logo abaixo esperamos ela terminar.
     let refreshState: "none" | "requested" | "failed" = "none";
+    let refreshError: string | null = null; // motivo devolvido pela Pluggy quando o pedido de atualização é recusado
     if (refresh === true && !["UPDATING", "LOGIN_IN_PROGRESS"].includes(item.status)) {
       try {
-        const pr = await fetch(`https://api.pluggy.ai/items/${itemId}`, { method: "PATCH", headers: pluggyHeaders, body: JSON.stringify(PLUGGY_WEBHOOK_URL ? { webhookUrl: PLUGGY_WEBHOOK_URL } : {}) });
+        const patchItem = (payload: Record<string, unknown>) =>
+          fetch(`https://api.pluggy.ai/items/${itemId}`, { method: "PATCH", headers: pluggyHeaders, body: JSON.stringify(payload) });
+        let pr = await patchItem(PLUGGY_WEBHOOK_URL ? { webhookUrl: PLUGGY_WEBHOOK_URL } : {});
+        // se a Pluggy recusou por causa do endereço do webhook, tenta de novo só pedindo a atualização
+        if (!pr.ok && PLUGGY_WEBHOOK_URL) pr = await patchItem({});
         if (pr.ok) {
           const upd = await pr.json().catch(() => null);
           if (upd?.id) item = upd;
@@ -172,12 +177,22 @@ Deno.serve(async (req) => {
           await sleep(1500); // a Pluggy leva um instante pra marcar o item como UPDATING
           item = (await getItem()) || item;
         } else {
-          console.error("Pluggy item refresh error:", pr.status, await pr.text());
-          refreshState = "failed"; // segue com os dados que a Pluggy já tem
+          const raw = await pr.text();
+          console.error("Pluggy item refresh error:", pr.status, raw);
+          let msg = raw;
+          try { const j = JSON.parse(raw); msg = j.message || j.error || j.code || raw; } catch { /* texto puro */ }
+          if (pr.status === 409 || /updating|already|em andamento/i.test(String(msg))) {
+            refreshState = "requested"; // a Pluggy já está atualizando esse item: só espera terminar
+            item = (await getItem()) || item;
+          } else {
+            refreshState = "failed"; // segue com os dados que a Pluggy já tem
+            refreshError = `${pr.status}: ${String(msg).slice(0, 240)}`;
+          }
         }
       } catch (err) {
         console.error("Pluggy item refresh error:", err);
         refreshState = "failed";
+        refreshError = String((err as Error)?.message || err).slice(0, 240);
       }
     }
     const pollStart = Date.now();
@@ -608,7 +623,7 @@ Deno.serve(async (req) => {
       await supabaseClient.from("bank_connections").update({ history_synced: true }).eq("id", connection.id);
     }
 
-    return json({ ok: true, institutionName, accounts: (accounts || []).length, balances, imported, skipped, debts: debtsCount, pending: stillUpdating, refresh: refreshState });
+    return json({ ok: true, institutionName, accounts: (accounts || []).length, balances, imported, skipped, debts: debtsCount, pending: stillUpdating, refresh: refreshState, refreshError });
   } catch (err) {
     console.error(err);
     return json({ error: "Erro inesperado no servidor." }, 500);

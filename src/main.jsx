@@ -2188,7 +2188,7 @@ function BankConnect({onImported}){
       }else if(r.errors.length){
         setMessage({type:"warn", title:"Atualizado com avisos", text:r.errors.join(" · ")});
       }else if(r.refreshFailed>0){
-        setMessage({type:"warn", title:"Dados relidos, mas não renovados", text:"A Pluggy não conseguiu pedir dados novos ao banco agora, então os valores podem estar um pouco antigos. Tente de novo mais tarde."});
+        setMessage({type:"warn", title:"Dados relidos, mas não renovados", text:"A Pluggy não conseguiu pedir dados novos ao banco agora, então os valores podem estar um pouco antigos."+(r.refreshDetails&&r.refreshDetails.length?" Motivo informado: "+r.refreshDetails.join(" · ")+".":"")+" Tente de novo mais tarde."});
       }else{
         setMessage({type:"success", title:"Atualizado direto no banco", text:`${r.imported} movimentações novas · ${r.balances} contas, cartões e investimentos${r.debts?` · ${r.debts} dívidas`:""}.`});
       }
