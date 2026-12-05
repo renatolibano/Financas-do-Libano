@@ -2,6 +2,33 @@ import { pdfjsLib, pdfWasmUrl } from "./pdf";
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+// ---- Ligaduras perdidas ("fi", "fl") ----
+// Muitos PDFs gravam a ligadura "fi"/"fl" como um caractere sem mapeamento para texto (código de controle, caractere da área
+// privada do Unicode…). O pdf.js repassa esse caractere, que no navegador fica INVISÍVEL: "fisicamente" vira "sicamente".
+// Aqui: (1) converte as ligaduras conhecidas (ﬁ ﬂ ﬀ ﬃ ﬄ e as versões da fonte Symbol) e (2) troca os marcadores invisíveis que
+// ficam antes de uma letra por "fi" (o caso comum) ou "fl" (palavras como flor, reflexão, influência, conflito).
+const LIG_CHARS = { "\uFB00": "ff", "\uFB01": "fi", "\uFB02": "fl", "\uFB03": "ffi", "\uFB04": "ffl", "\uFB05": "st", "\uFB06": "st", "\uF001": "fi", "\uF002": "fl" };
+const PH_CHARS = "\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F\\uE000-\\uF8FF\\uFFFC\\uFFFD\\uFEFF\\u2060";
+const PH_ANY = new RegExp("[" + PH_CHARS + "]");
+const PH_ALL = new RegExp("[" + PH_CHARS + "]", "g");
+const WORD_WITH_PH = new RegExp("[\\p{L}" + PH_CHARS + "]+", "gu");
+// "@" = ligadura perdida. Palavras em "fl": flor, flexão, fluxo, flutuar, flagrante, reflexão, influência, conflito, aflição, inflação…
+const FL_WORD = /^(?:(?:re|in|con|a|de|des|sub|super|co|dis)?@(?:or|ex|ux|u|ut|ag|ash|au|ec|er|et|ig|ito|ição|ação)|in@am)/i;
+const PH_BULLETS = /[\uF0A7\uF0B7\uF0D8\uF0FC\uF076]/g; // bolinhas/marcadores da fonte Symbol/Wingdings
+
+export function fixPdfText(text) {
+  if (!text) return text;
+  let s = text.replace(/[\uFB00-\uFB06\uF001\uF002]/g, (c) => LIG_CHARS[c]);
+  if (!PH_ANY.test(s)) return s;
+  s = s.replace(PH_BULLETS, "•");
+  return s.replace(WORD_WITH_PH, (w) => {
+    if (!PH_ANY.test(w)) return w;
+    const marked = w.replace(PH_ALL, "@");
+    return marked.replace(/@(?=\p{L})/gu, () => (FL_WORD.test(marked) ? "fl" : "fi")).replace(/@/g, "");
+  });
+}
+const isOnlyPh = (str) => str.length > 0 && !/[^\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\uE000-\uF8FF\uFFFC\uFFFD\uFEFF\u2060]/.test(str);
+
 // Agrupa os itens de texto de uma página em linhas (mesma posição Y) e as
 // linhas em parágrafos (quando o espaçamento vertical é maior que o normal).
 export function pageToParagraphsY(items) {
@@ -24,11 +51,12 @@ export function pageToParagraphsY(items) {
         if (i > 0) {
           const prev = r.items[i - 1];
           const gap = it.transform[4] - (prev.transform[4] + (prev.width || 0));
-          if (gap > r.h * 0.15 && !text.endsWith(" ") && !it.str.startsWith(" ")) text += " ";
+          // uma ligadura perdida solta (item só com o marcador) cola na palavra seguinte: não pode virar espaço
+          if (gap > r.h * 0.15 && !text.endsWith(" ") && !it.str.startsWith(" ") && !isOnlyPh(prev.str)) text += " ";
         }
         text += it.str;
       });
-      return { y: r.y, h: r.h, text: text.replace(/\s+/g, " ").trim() };
+      return { y: r.y, h: r.h, text: fixPdfText(text).replace(/\s+/g, " ").trim() };
     })
     .filter((l) => l.text);
 
