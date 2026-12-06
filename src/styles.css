@@ -3473,3 +3473,29 @@ body:has(.mobileTabBarPanel.open):has(.abMini:not(.muMini)) .muMini{bottom:206px
 .loanGrid b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .loanGrid>div.bad{background:color-mix(in srgb,#ff5c5c 16%,transparent)}
 .loanGrid>div.bad b{color:#ff6b6b}
+
+/* ===== Avisos do banco: entrou/saiu dinheiro e frescor da leitura ===== */
+.bankNewsWrap{display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
+.bankNews{position:relative;padding:14px 16px;border-radius:16px;border:1px solid color-mix(in srgb,var(--accent) 40%,transparent);background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 14%,var(--bg-surface)),var(--bg-surface));animation:bankMsgIn .25s ease both}
+.bankNewsHead{display:flex;align-items:center;gap:10px}
+.bankNewsHead b{font-size:14px}
+.bankNewsHead small{margin-left:auto;color:var(--text-2);font-size:11.5px;font-weight:700}
+.bankNewsIcon{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--accent)}
+.bankNewsTotals{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}
+.bankNewsTotals span{padding:6px 12px;border-radius:999px;font-size:13px;font-weight:800}
+.bankNewsTotals .in{background:color-mix(in srgb,#3ecf6a 18%,transparent);color:#3ecf6a}
+.bankNewsTotals .out{background:color-mix(in srgb,#ff5c5c 18%,transparent);color:#ff6b6b}
+.bankNewsList{margin-top:8px}
+.bankNewsRow{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border-soft);font-size:13px}
+.bankNewsRow i{flex:0 0 auto;width:8px;height:8px;border-radius:50%}
+.bankNewsRow i.in{background:#3ecf6a}
+.bankNewsRow i.out{background:#ff5c5c}
+.bankNewsRow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bankNewsRow strong{flex:0 0 auto}
+.bankNewsMore{display:block;padding-top:6px;color:var(--text-2)}
+.bankNewsOk{margin-top:10px;width:100%;height:40px;border:0;border-radius:12px;background:var(--accent);color:var(--accent-text-on);font-weight:800;cursor:pointer}
+.bankFresh{display:flex;align-items:center;gap:8px;align-self:flex-start;padding:6px 12px;border-radius:999px;background:var(--bg-surface-3);color:var(--text-2);font-size:11.5px;font-weight:700}
+.bankFresh i{width:8px;height:8px;border-radius:50%;background:#3ecf6a}
+.bankFresh.warn i{background:#f0b429}
+.bankFresh.old i{background:#ff5c5c}
+.bankFresh.old{color:#ff9a9a}

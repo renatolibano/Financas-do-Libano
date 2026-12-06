@@ -34,13 +34,14 @@ export async function syncAllBankConnections() {
   if (error) throw error;
   const list = data || [];
   const results = await Promise.allSettled(list.map((c) => syncPluggyItem(c.item_id, { refresh: true })));
-  let imported = 0, balances = 0, debts = 0, pending = 0, refreshFailed = 0, refreshUnsupported = 0;
+  let imported = 0, balances = 0, debts = 0, pending = 0, refreshFailed = 0, refreshUnsupported = 0, newCount = 0, newIn = 0, newOut = 0;
   const errors = [];
   const refreshDetails = []; // motivo que a Pluggy deu ao recusar o pedido de dados novos
   results.forEach((res, i) => {
     if (res.status === "fulfilled") {
       const r = res.value;
       imported += r.imported || 0;
+      newCount += r.newCount || 0; newIn += r.newIn || 0; newOut += r.newOut || 0;
       balances += r.balances || 0;
       debts += r.debts || 0;
       if (r.pending) pending++;
@@ -52,5 +53,5 @@ export async function syncAllBankConnections() {
     }
   });
   if (list.length > 0 && errors.length === list.length) throw new Error(errors[0]);
-  return { connections: list.length, imported, balances, debts, pending, refreshFailed, refreshUnsupported, refreshDetails, errors };
+  return { connections: list.length, imported, balances, debts, pending, refreshFailed, refreshUnsupported, newCount, newIn, newOut, refreshDetails, errors };
 }

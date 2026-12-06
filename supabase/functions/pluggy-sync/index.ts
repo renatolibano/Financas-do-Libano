@@ -397,6 +397,7 @@ Deno.serve(async (req) => {
     let txOk = true;
     let cardOk = true;
     const cardRows: Record<string, unknown>[] = [];
+    const newTxs: any[] = []; // movimentações realmente novas desta sincronização (viram aviso "entrou/saiu")
     const detailTxRows: Record<string, unknown>[] = []; // detalhes das movimentações da conta → transaction_details
     const installRows: Record<string, unknown>[] = []; // compras parceladas ativas (parcela da fatura atual) → card_installments
     const billRows: Record<string, unknown>[] = [];
@@ -524,13 +525,14 @@ Deno.serve(async (req) => {
         const { data: inserted, error: insertError } = await supabaseClient
           .from("transactions")
           .upsert(chunk, { onConflict: "pluggy_transaction_id", ignoreDuplicates: true })
-          .select("id");
+          .select("id, desc, value, type, date");
         if (insertError) {
           console.error("Erro ao inserir transações:", insertError);
           skipped += chunk.length;
           txOk = false;
         } else {
           imported += inserted?.length || 0;
+          for (const r of inserted || []) newTxs.push(r);
         }
       }
     }
@@ -546,6 +548,22 @@ Deno.serve(async (req) => {
           if (tdErr) { console.error("Erro ao salvar transaction_details:", tdErr); break; }
         }
       }
+    }
+
+    // Avisos de "entrou / saiu dinheiro" (só nas sincronizações seguintes à primeira, pra não avisar o histórico inteiro).
+    // Opcional: se a tabela bank_events não existir, só registra o erro.
+    if (!fullSync && newTxs.length > 0) {
+      const evRows = newTxs.slice(0, 30).map((r) => ({
+        user_id: user.id,
+        bank_connection_id: connection.id,
+        transaction_id: r.id,
+        description: r.desc,
+        value: r.value,
+        type: r.type,
+        tx_date: r.date,
+      }));
+      const { error: evErr } = await supabaseClient.from("bank_events").insert(evRows);
+      if (evErr) console.error("Erro ao salvar bank_events:", evErr);
     }
 
     // Atualiza datas/pagamento mínimo das faturas (preenchidos acima pelas /bills)
@@ -649,7 +667,20 @@ Deno.serve(async (req) => {
       await supabaseClient.from("bank_connections").update({ history_synced: true }).eq("id", connection.id);
     }
 
-    return json({ ok: true, institutionName, accounts: (accounts || []).length, balances, imported, skipped, debts: debtsCount, pending: stillUpdating, refresh: refreshState, refreshError });
+    // Quando a Pluggy leu o banco pela última vez (item.lastUpdatedAt) x quando nós lemos a Pluggy: mostra no app se o banco está em dia.
+    {
+      const { error: stErr } = await supabaseClient.from("bank_sync_status").upsert({
+        user_id: user.id,
+        bank_connection_id: connection.id,
+        institution_name: institutionName,
+        item_status: item.status || null,
+        item_updated_at: item.lastUpdatedAt || null,
+        synced_at: nowIso,
+      }, { onConflict: "bank_connection_id" });
+      if (stErr) console.error("Erro ao salvar bank_sync_status:", stErr);
+    }
+    const sumNew = (t: string) => newTxs.filter((r) => r.type === t).reduce((a, r) => a + (Number(r.value) || 0), 0);
+    return json({ ok: true, institutionName, accounts: (accounts || []).length, balances, imported, skipped, debts: debtsCount, pending: stillUpdating, refresh: refreshState, refreshError, newCount: fullSync ? 0 : newTxs.length, newIn: fullSync ? 0 : sumNew("in"), newOut: fullSync ? 0 : sumNew("out") });
   } catch (err) {
     console.error(err);
     return json({ error: "Erro inesperado no servidor." }, 500);

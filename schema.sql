@@ -1675,3 +1675,44 @@ do $$ declare t text; begin foreach t in array array['loan_details'] loop
  execute format('create policy "delete_own_%1$s" on %1$s for delete using(auth.uid()=user_id)',t);
 end loop; end $$;
 
+
+-- Atualização: avisos de movimentações novas do banco (entrou/saiu dinheiro) e estado da última leitura do banco.
+-- Rode só este bloco no SQL Editor do Supabase.
+create table if not exists bank_events (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  bank_connection_id uuid references bank_connections(id) on delete cascade,
+  transaction_id uuid,
+  description text,
+  value numeric not null,
+  type text not null,
+  tx_date date,
+  seen boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists bank_events_user_idx on bank_events(user_id, seen, created_at desc);
+
+create table if not exists bank_sync_status (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  bank_connection_id uuid not null unique references bank_connections(id) on delete cascade,
+  institution_name text,
+  item_status text,
+  item_updated_at timestamptz,   -- quando a Pluggy leu o BANCO pela última vez
+  synced_at timestamptz not null default now(),   -- quando o servidor leu a Pluggy
+  created_at timestamptz not null default now()
+);
+
+alter table bank_events enable row level security;
+alter table bank_sync_status enable row level security;
+do $$ declare t text; begin foreach t in array array['bank_events','bank_sync_status'] loop
+ execute format('drop policy if exists "select_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "insert_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "update_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "delete_own_%1$s" on %1$s',t);
+ execute format('create policy "select_own_%1$s" on %1$s for select using(auth.uid()=user_id)',t);
+ execute format('create policy "insert_own_%1$s" on %1$s for insert with check(auth.uid()=user_id)',t);
+ execute format('create policy "update_own_%1$s" on %1$s for update using(auth.uid()=user_id)',t);
+ execute format('create policy "delete_own_%1$s" on %1$s for delete using(auth.uid()=user_id)',t);
+end loop; end $$;
+

@@ -679,6 +679,21 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
   const txDetails = useEntity("transaction_details", [], session, "asc", {enabled: visitedPages.has("Movimentações"), gteColumn: "tx_date", gteValue: isoAddDays(todayISO(), -120)});
   // Detalhes dos empréstimos (parcelas, juros, CET, saldo devedor) — só carrega quando a aba Dívidas é aberta.
   const loanDetails = useEntity("loan_details", [], session, "asc", {enabled: visitedPages.has("Dívidas")});
+  // Avisos de movimentações novas (entrou/saiu dinheiro) e quando a Pluggy leu o banco pela última vez — preenchidos pela função pluggy-sync.
+  const bankEvents = useEntity("bank_events", [], session, "desc", {gteColumn: "created_at", gteValue: isoAddDays(todayISO(), -30)});
+  const bankStatus = useEntity("bank_sync_status", [], session);
+  const markBankEventsSeen = async ()=>{
+    if(!cloudConfigured || !session) return;
+    const { error } = await supabase.from("bank_events").update({seen:true}).eq("seen",false);
+    if(error) console.error("bank_events seen error:", error);
+    bankEvents.refresh();
+  };
+  // Entrou/saiu dinheiro enquanto o app estava fechado: relê as movimentações pra Entradas/Gastos acompanharem.
+  const evSigRef = useRef("");
+  useEffect(()=>{
+    const sig = bankEvents.data.filter(e=>!e.seen).map(e=>e.id).join(",");
+    if(sig && sig!==evSigRef.current){ evSigRef.current = sig; transactions.refresh(); }
+  },[bankEvents.data]);
   // Atualização automática do banco (webhook da Pluggy): quem sincroniza é o servidor, então ao VOLTAR pro app (aba/janela visível
   // de novo) relê os dados bancários — no máx. 1x a cada 5 min e só se já houver banco conectado. Não mexe nas movimentações.
   const lastBankPullRef = useRef(0);
@@ -687,7 +702,7 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
       if(document.visibilityState!=="visible" || !session || bankAccounts.data.length===0) return;
       if(Date.now()-lastBankPullRef.current < 5*60*1000) return;
       lastBankPullRef.current = Date.now();
-      bankAccounts.refresh(); cardBills.refresh(); cardPurchases.refresh(); cardInstallments.refresh(); investDetails.refresh(); accountDetails.refresh(); debts.refresh();
+      bankAccounts.refresh(); cardBills.refresh(); cardPurchases.refresh(); cardInstallments.refresh(); investDetails.refresh(); accountDetails.refresh(); bankEvents.refresh(); bankStatus.refresh(); debts.refresh();
     };
     lastBankPullRef.current = lastBankPullRef.current || Date.now(); // a abertura do app já buscou tudo
     document.addEventListener("visibilitychange", pull);
@@ -1417,8 +1432,8 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
     <main onClick={()=>{ if(mobileOpen && window.innerWidth<=760) setMobileOpen(false); }}>
       <header><div><h1>{page}</h1><p>{new Date().toLocaleDateString("pt-BR",{weekday:"long",day:"2-digit",month:"long"})}</p></div>{page==="Visão Geral" && currentHeaderQuote && <div className="headerQuote"><span className="headerQuoteMark headerQuoteMarkOpen">&ldquo;</span><span className="headerQuoteText">{currentHeaderQuote}</span><span className="headerQuoteMark headerQuoteMarkClose">&rdquo;</span></div>}<div className="headerActions"><div className="notifWrap"><button className="notifBellBtn" title="Novidades do app" onClick={()=>{ setShowUpdatesModal(true); appUpdates.refresh(); }}><Megaphone size={19}/>{unseenUpdatesCount>0 && <span className="notifBadge">{unseenUpdatesCount>9?"9+":unseenUpdatesCount}</span>}</button></div><NotificationsBell items={notifItems} goTo={goTo}/>{page==="Visão Geral" && <button className="add" onClick={()=>setShowOverviewEdit(true)}><Pencil size={17}/> Editar valores</button>}</div></header>
 
-      {page==="Visão Geral" && <Dashboard balance={effectiveBalance} income={effectiveIncome} expense={effectiveExpense} cardBill={effectiveCardBill} manualFields={overview} debtRemaining={debtRemaining} fixedTotal={fixedTotal} reminders={reminders.data} notes={notes.data} setPage={setPage} openNote={(id)=>{ setOpenNoteId(id); setPage("Notas"); }} askAI={askAI} aiInsight={aiInsight} aiLoading={aiLoading} aiError={aiError} aiAvailable={aiAvailable} month={selectedMonth} setMonth={setSelectedMonth} budgets={budgets.data} goals={goals.data} hideValues={hideValues} setHideValues={setHideValues} budgetAvailable={budgetAvailable} shoppingItems={shoppingItems.data} fixedCount={fixed.data.length} debtsCount={debts.data.length} transactions={monthTransactions} bankAccounts={bankAccounts.data} investDetails={investDetails.data} accountDetails={accountDetails.data}/>}
-      {page==="Movimentações" && <Transactions entity={transactions} details={txDetails.data} session={session} bankAvailable={cloudConfigured && !!session} onImported={()=>{ transactions.refresh(); bankAccounts.refresh(); cardPurchases.refresh(); cardBills.refresh(); cardInstallments.refresh(); investDetails.refresh(); accountDetails.refresh(); txDetails.refresh(); loanDetails.refresh(); debts.refresh(); }}/>}
+      {page==="Visão Geral" && <Dashboard balance={effectiveBalance} income={effectiveIncome} expense={effectiveExpense} cardBill={effectiveCardBill} manualFields={overview} debtRemaining={debtRemaining} fixedTotal={fixedTotal} reminders={reminders.data} notes={notes.data} setPage={setPage} openNote={(id)=>{ setOpenNoteId(id); setPage("Notas"); }} askAI={askAI} aiInsight={aiInsight} aiLoading={aiLoading} aiError={aiError} aiAvailable={aiAvailable} month={selectedMonth} setMonth={setSelectedMonth} budgets={budgets.data} goals={goals.data} hideValues={hideValues} setHideValues={setHideValues} budgetAvailable={budgetAvailable} shoppingItems={shoppingItems.data} fixedCount={fixed.data.length} debtsCount={debts.data.length} transactions={monthTransactions} bankAccounts={bankAccounts.data} investDetails={investDetails.data} accountDetails={accountDetails.data} bankEvents={bankEvents.data} bankStatus={bankStatus.data} onSeenBankEvents={markBankEventsSeen}/>}
+      {page==="Movimentações" && <Transactions entity={transactions} details={txDetails.data} session={session} bankAvailable={cloudConfigured && !!session} onImported={()=>{ transactions.refresh(); bankAccounts.refresh(); cardPurchases.refresh(); cardBills.refresh(); cardInstallments.refresh(); investDetails.refresh(); accountDetails.refresh(); txDetails.refresh(); loanDetails.refresh(); bankEvents.refresh(); bankStatus.refresh(); debts.refresh(); }}/>}
       {page==="Pagamentos Fixos" && <Fixed entity={fixed} total={fixedTotal}/>}
       {page==="Dívidas" && <Debts entity={debts} remaining={debtRemaining} details={loanDetails.data}/>}
       {page==="Cartões" && <Cards entity={cardPurchases} bill={hasBankCards ? bankSum("CREDIT") : cardBill} bankCards={bankAccounts.data.filter(a=>a.type==="CREDIT")} bills={cardBills.data} installments={cardInstallments.data} accountDetails={accountDetails.data}/>}
@@ -1783,6 +1798,40 @@ function MobileMenuOverlay({navTree,page,goTo,onClose}){
   </div>;
 }
 
+// Aviso de "entrou / saiu dinheiro" + há quanto tempo a Pluggy leu o banco (se o banco não renova, Entradas/Gastos não mudam).
+function BankNews({events=[], status=[], hideValues, onSeen}){
+  const unseen = events.filter(e=>!e.seen);
+  const inSum = unseen.filter(e=>e.type==="in").reduce((t,e)=>t+(Number(e.value)||0),0);
+  const outSum = unseen.filter(e=>e.type==="out").reduce((t,e)=>t+(Number(e.value)||0),0);
+  // a leitura mais antiga entre os bancos conectados (a mais pessimista)
+  const stamps = status.map(x=>x.item_updated_at).filter(Boolean).sort();
+  const last = stamps[0] || null;
+  const ageH = last ? (Date.now()-new Date(last).getTime())/3600000 : null;
+  const tone = ageH==null ? "" : ageH<=12 ? "ok" : ageH<=48 ? "warn" : "old";
+  if(!unseen.length && !last) return null;
+  return <div className="bankNewsWrap">
+    {unseen.length>0 && <div className="bankNews" role="status">
+      <div className="bankNewsHead"><span className="bankNewsIcon"><Bell size={16}/></span><b>Novidades do banco</b><small>{unseen.length} movimentaç{unseen.length===1?"ão":"ões"}</small></div>
+      <div className="bankNewsTotals">
+        {inSum>0 && <span className="in">▲ Entrou {maskMoney(inSum,hideValues)}</span>}
+        {outSum>0 && <span className="out">▼ Saiu {maskMoney(outSum,hideValues)}</span>}
+      </div>
+      <div className="bankNewsList">
+        {unseen.slice(0,4).map(e=><div className="bankNewsRow" key={e.id}>
+          <i className={e.type}/>
+          <span>{e.description||"Movimentação"}</span>
+          <strong className={e.type==="in"?"positive":"negative"}>{e.type==="in"?"+":"−"}{maskMoney(Number(e.value)||0,hideValues)}</strong>
+        </div>)}
+        {unseen.length>4 && <small className="bankNewsMore">e mais {unseen.length-4}…</small>}
+      </div>
+      <button type="button" className="bankNewsOk" onClick={onSeen}>Ok, entendi</button>
+    </div>}
+    {last && <div className={"bankFresh "+tone} title="Última vez que a Pluggy leu o seu banco. Entradas e Gastos só mudam quando ela lê movimentações novas.">
+      <i/><span>Banco lido pela Pluggy {timeAgo(last)}{tone==="old"?" · ainda sem leitura nova":""}</span>
+    </div>}
+  </div>;
+}
+
 const INV_KIND = { FIXED_INCOME:"Renda fixa", MUTUAL_FUND:"Fundo", EQUITY:"Ações", ETF:"ETF", COE:"COE", SECURITY:"Título", OTHER:"Outro", CDB:"CDB", LCI:"LCI", LCA:"LCA", LC:"LC", CRI:"CRI", CRA:"CRA", LF:"LF", LIG:"LIG", DEBENTURE:"Debênture", TREASURY:"Tesouro", PENSION:"Previdência", REAL_ESTATE_FUND:"Fundo imobiliário", STOCK_ETF:"ETF", MULTIMARKET_FUND:"Fundo multimercado", FIXED_INCOME_FUND:"Fundo de renda fixa" };
 // Contas, cartões e investimentos trazidos do banco (Pluggy) — saldo atual, limite, vencimento da fatura.
 function BankAccountsPanel({accounts, hideValues, details=[], accountDetails=[]}){
@@ -1845,7 +1894,7 @@ function BankAccountsPanel({accounts, hideValues, details=[], accountDetails=[]}
 const FIN_COLORS = ["#ff6b6b","#f0b429","#4ade80","#60a5fa","#a06bff","#f472b6"];
 // Cor do consumo de um orçamento: verde até 75%, amarelo até 100%, vermelho acima.
 const budgetTone = (pct)=> pct>100 ? "#ff5c5c" : pct>=75 ? "#f0b429" : "#3ecf6a";
-function Dashboard({balance,income,expense,cardBill,manualFields,debtRemaining,fixedTotal,reminders,notes,setPage,openNote,askAI,aiInsight,aiLoading,aiError,aiAvailable,month,setMonth,budgets,goals,hideValues,setHideValues,budgetAvailable,shoppingItems,fixedCount,debtsCount,transactions=[],bankAccounts=[],investDetails=[],accountDetails=[]}){
+function Dashboard({balance,income,expense,cardBill,manualFields,debtRemaining,fixedTotal,reminders,notes,setPage,openNote,askAI,aiInsight,aiLoading,aiError,aiAvailable,month,setMonth,budgets,goals,hideValues,setHideValues,budgetAvailable,shoppingItems,fixedCount,debtsCount,transactions=[],bankAccounts=[],investDetails=[],accountDetails=[],bankEvents=[],bankStatus=[],onSeenBankEvents}){
  // Dados reais do mês analisado: entradas/saídas por dia, gastos por categoria e nota de saúde financeira.
  const [yy,mm] = month.split("-").map(Number);
  const daysInMonth = new Date(yy,mm,0).getDate();
@@ -1867,6 +1916,7 @@ function Dashboard({balance,income,expense,cardBill,manualFields,debtRemaining,f
  const dueNext7 = reminders.filter(r=>{const d=reminderDaysUntil(r); return d!==null && d>0 && d<=7;});
  const monthLabel = new Date(month+"-02").toLocaleDateString("pt-BR",{month:"long"});
  return <div className="content">
+   <BankNews events={bankEvents} status={bankStatus} hideValues={hideValues} onSeen={onSeenBankEvents}/>
    <div className="mobileOverview">
      <div className="mobileBalanceCard">
        <div className="mobileBalanceHead">
@@ -2188,11 +2238,11 @@ function BankConnect({onImported}){
       }else if(r.errors.length){
         setMessage({type:"warn", title:"Atualizado com avisos", text:r.errors.join(" · ")});
       }else if(r.refreshUnsupported>0 && r.refreshFailed===0){
-        setMessage({type:"info", title: r.refreshUnsupported===r.connections ? "Dados lidos da Pluggy" : "Atualizado — parte já está em dia", text:`${many?"Alguma conexão (MeuPluggy) não aceita":"O MeuPluggy não aceita"} pedido de atualização pelo app, então mostrei o que a Pluggy já tem (${r.balances} contas, cartões e investimentos). A atualização acontece do lado do MeuPluggy; quando ela ocorrer, o app lê os dados novos sozinho.`});
+        setMessage({type:"info", title: r.refreshUnsupported===r.connections ? "Dados lidos da Pluggy" : "Atualizado — parte já está em dia", text:`${many?"Alguma conexão (MeuPluggy) não aceita":"O MeuPluggy não aceita"} pedido de atualização pelo app, então mostrei o que a Pluggy já tem (${r.balances} contas, cartões e investimentos${r.newIn>0?` · entrou ${money(r.newIn)}`:""}${r.newOut>0?` · saiu ${money(r.newOut)}`:""}). A atualização acontece do lado do MeuPluggy; quando ela ocorrer, o app lê os dados novos sozinho.`});
       }else if(r.refreshFailed>0){
         setMessage({type:"warn", title:"Dados relidos, mas não renovados", text:"A Pluggy não conseguiu pedir dados novos ao banco agora, então os valores podem estar um pouco antigos."+(r.refreshDetails&&r.refreshDetails.length?" Motivo informado: "+r.refreshDetails.join(" · ")+".":"")+" Tente de novo mais tarde."});
       }else{
-        setMessage({type:"success", title:"Atualizado direto no banco", text:`${r.imported} movimentações novas · ${r.balances} contas, cartões e investimentos${r.debts?` · ${r.debts} dívidas`:""}.`});
+        setMessage({type:"success", title:"Atualizado direto no banco", text:`${r.imported} movimentações novas${r.newIn>0?` · entrou ${money(r.newIn)}`:""}${r.newOut>0?` · saiu ${money(r.newOut)}`:""} · ${r.balances} contas, cartões e investimentos${r.debts?` · ${r.debts} dívidas`:""}.`});
       }
       onImported && onImported();
     }catch(err){
