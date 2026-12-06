@@ -19009,7 +19009,7 @@ function WordDocs({ entity, openDocId, onConsumeOpenDoc, onOpenChange, closeSign
     if (!file) return;
     setImporting(true);
     try {
-      const { title, html, page_size, orientation, margins } = await importWordFile(file);
+      const { title, html, page_size, orientation, margins } = await importWordFile(file, { layout: true }); // PDF abre igual ao original
       const inserted = await add({ title, content: html, preview: stripHtml(html).replace(/\s+/g, " ").trim().slice(0, 200), page_size: page_size || "a4", orientation: orientation || "retrato", margins: margins || "normal" });
       if (inserted) { saveWordOriginal(inserted.id, file); setActiveDoc(inserted); } // guarda o arquivo exato para baixar idêntico depois
     } catch (err) {
@@ -24759,7 +24759,8 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
       // PDF inserido num documento que já tem páginas de PDF: cada página é ajustada ao tamanho de página do documento.
       const dims = PAGE_SIZES[pageSize]?.px || PAGE_SIZES.a4.px;
       const fit = bodyRef.current?.querySelector(":scope > .pdf-import-page") ? { w: orientation === "paisagem" ? dims[1] : dims[0], h: orientation === "paisagem" ? dims[0] : dims[1] } : undefined;
-      const imp = await importWordFile(file, { fit });
+      // layout: true = PDF com as páginas idênticas ao original (bordas, faixas, tracejados, fontes, posições), cada página no seu bloco
+      const imp = await importWordFile(file, { fit, layout: true });
       const el = bodyRef.current;
       if (!el) return;
       const frag = document.createRange().createContextualFragment(imp.html);
@@ -24897,7 +24898,11 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
   const handleImagePick = (e) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (file) fmt.insertImageFile(file);
+    if (!file) return;
+    // PDF: em vez de virar figuras soltas dentro das margens (menores que o original e, às vezes, uma sobre a outra), entra como
+    // páginas idênticas ao original — uma por folha, com texto, linhas e bordas.
+    if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") { flushSave(); appendImportedFile(file); return; }
+    fmt.insertImageFile(file);
   };
 
   const currentDocForExport = () => ({ title, content: bodyRef.current?.innerHTML || "", page_size: pageSize, orientation, margins, margin_left: marginLeftCm, margin_right: marginRightCm });
