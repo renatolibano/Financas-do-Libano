@@ -98,6 +98,7 @@ import { downloadWordDocx, downloadWordPdf, countWords, safeFileName } from "./l
 import { downloadWordPdfAsImages } from "./lib/wordPdfImage";
 import { downloadWordPdfVector } from "./lib/wordPdfVector";
 import WordImageHandles from "./components/WordImageHandles";
+import { saveWordDraft, loadWordDraft, deleteWordDraft } from "./lib/wordDrafts";
 import { saveWordOriginal, listWordOriginals, downloadWordOriginal, deleteWordOriginals, sigOf, setWordOriginalSig, downloadPdfFromOriginals } from "./lib/wordOriginals";
 import { downloadWordAs, EXPORT_FORMATS, importWordFile, IMPORT_ACCEPT } from "./lib/wordFormats";
 import { attachPdfFreeEdit } from "./lib/pdfFreeEdit";
@@ -4092,6 +4093,150 @@ function insertSanitizedPaste(e) {
   } else {
     document.execCommand("insertText", false, e.clipboardData?.getData("text/plain") || "");
   }
+}
+
+
+// ---- Colar no Word: preserva estrutura (parágrafos, títulos, listas, tabelas, imagens) e a formatação de caractere/parágrafo
+// (fonte, tamanho, cor, realce, alinhamento, recuo), descartando lixo de origem (mso-*, classes, scripts, eventos).
+const WP_UNWRAP_DROP = new Set(["SCRIPT", "STYLE", "META", "LINK", "TITLE", "HEAD", "XML", "SVG", "IFRAME", "OBJECT", "EMBED", "FORM", "INPUT", "BUTTON", "SELECT", "TEXTAREA", "CANVAS", "VIDEO", "AUDIO", "NOSCRIPT"]);
+const WP_TAGS = new Set(["P", "DIV", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "LI", "TABLE", "THEAD", "TBODY", "TFOOT", "TR", "TD", "TH", "COLGROUP", "COL", "B", "STRONG", "I", "EM", "U", "S", "STRIKE", "DEL", "SUB", "SUP", "A", "BR", "SPAN", "IMG", "BLOCKQUOTE", "PRE", "CODE", "MARK"]);
+const WP_STYLE_KEEP = new Set(["font-family", "font-size", "color", "background-color", "font-weight", "font-style", "text-decoration", "text-align", "text-indent", "margin-left", "margin-right", "margin-top", "margin-bottom", "line-height", "vertical-align", "width", "height", "letter-spacing"]);
+const WP_INTERNAL_DROP = ".word-page-meta,.word-ink-layer,.word-header-band,.word-footer-band,.word-header-band-first,.word-footer-band-first,.word-header-band-even,.word-footer-band-even,.word-footnotes";
+function wpCleanStyle(el, tag) {
+  const raw = el.getAttribute("style");
+  if (!raw) return "";
+  const keep = [];
+  for (const decl of raw.split(";")) {
+    const i = decl.indexOf(":");
+    if (i < 0) continue;
+    const k = decl.slice(0, i).trim().toLowerCase(), v = decl.slice(i + 1).trim();
+    if (!WP_STYLE_KEEP.has(k) || !v || /url\(|expression|javascript:|!important/i.test(v)) continue;
+    if ((k === "width" || k === "height") && !(tag === "IMG" || tag === "TD" || tag === "TH" || tag === "TABLE" || tag === "COL")) continue;
+    if (k === "font-family" && /^(inherit|initial)$/i.test(v)) continue;
+    keep.push(k + ":" + v);
+  }
+  return keep.join(";");
+}
+function sanitizeWordPaste(container) {
+  container.querySelectorAll(WP_INTERNAL_DROP).forEach((n) => n.remove());
+  const walk = (node, inPre) => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === 8) { child.remove(); continue; } // comentários (incl. condicionais do Word e StartFragment)
+      if (child.nodeType === 3) { if (!inPre) child.nodeValue = child.nodeValue.replace(/[ \t]*[\r\n]+[ \t]*/g, " "); continue; }
+      if (child.nodeType !== 1) { child.remove(); continue; }
+      const tag = child.tagName.toUpperCase();
+      if (WP_UNWRAP_DROP.has(tag)) { child.remove(); continue; }
+      walk(child, inPre || tag === "PRE");
+      if (!WP_TAGS.has(tag)) { child.replaceWith(...Array.from(child.childNodes)); continue; } // desembrulha (o:p, font, section...)
+      const internal = Array.from(child.classList).filter((c) => c.startsWith("word-"));
+      const dataAttrs = internal.length ? Array.from(child.attributes).filter((a) => a.name.startsWith("data-")).map((a) => [a.name, a.value]) : [];
+      const href = tag === "A" ? child.getAttribute("href") : null;
+      const src = tag === "IMG" ? child.getAttribute("src") : null;
+      const alt = tag === "IMG" ? child.getAttribute("alt") : null;
+      const colspan = child.getAttribute("colspan"), rowspan = child.getAttribute("rowspan");
+      const style = wpCleanStyle(child, tag);
+      Array.from(child.attributes).forEach((a) => child.removeAttribute(a.name));
+      if (style) child.setAttribute("style", style);
+      if (internal.length) { child.setAttribute("class", internal.join(" ")); dataAttrs.forEach(([k, v]) => child.setAttribute(k, v)); }
+      if (tag === "A") {
+        if (href && /^(https?:|mailto:|tel:|#)/i.test(href.trim())) { child.setAttribute("href", href.trim()); child.setAttribute("target", "_blank"); child.setAttribute("rel", "noopener noreferrer"); }
+        else child.replaceWith(...Array.from(child.childNodes));
+      } else if (tag === "IMG") {
+        if (src && /^(data:image\/|https?:)/i.test(src)) { child.setAttribute("src", src); if (alt) child.setAttribute("alt", alt); } else child.remove();
+      } else if (tag === "TD" || tag === "TH") {
+        if (colspan && +colspan > 1) child.setAttribute("colspan", colspan);
+        if (rowspan && +rowspan > 1) child.setAttribute("rowspan", rowspan);
+      }
+    }
+  };
+  walk(container, false);
+  return container;
+}
+const wpEsc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+// Colar no editor do Word. Devolve true se tratou o evento.
+function insertWordPaste(e) {
+  e.preventDefault();
+  const cd = e.clipboardData;
+  const html = cd?.getData("text/html");
+  const text = cd?.getData("text/plain") || "";
+  if (html && /<[a-z][^>]*>/i.test(html)) {
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    const out = sanitizeWordPaste(container).innerHTML;
+    if (out.replace(/<[^>]+>/g, "").trim() || /<(img|table|hr)\b/i.test(out)) { document.execCommand("insertHTML", false, out); return true; }
+  }
+  if (!text) return false;
+  const norm = text.replace(/\r\n?/g, "\n");
+  if (!norm.includes("\n")) { document.execCommand("insertText", false, norm); return true; }
+  // texto simples com várias linhas: um parágrafo por linha (o navegador juntaria tudo num bloco só, que a paginação não consegue dividir)
+  const lines = norm.replace(/\n$/, "").split("\n");
+  document.execCommand("insertHTML", false, lines.map((l) => `<p>${l ? wpEsc(l).replace(/\t/g, "&emsp;") : "<br>"}</p>`).join(""));
+  return true;
+}
+// Seleção por deslocamento de texto: sobrevive à troca de innerHTML (desfazer/refazer).
+function textSelOffsets(root) {
+  const sel = window.getSelection();
+  if (!root || !sel || !sel.rangeCount || !root.contains(sel.anchorNode) || !root.contains(sel.focusNode)) return null;
+  const off = (node, o) => { const r = document.createRange(); r.selectNodeContents(root); r.setEnd(node, o); return r.toString().length; };
+  try { return { a: off(sel.anchorNode, sel.anchorOffset), f: off(sel.focusNode, sel.focusOffset) }; } catch { return null; }
+}
+function setTextSelOffsets(root, so) {
+  if (!root || !so) return false;
+  const sel = window.getSelection();
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const pts = {};
+  const want = [["a", so.a], ["f", so.f]];
+  let acc = 0, node, last = null;
+  while ((node = w.nextNode())) {
+    const len = node.nodeValue.length;
+    last = node;
+    for (const [k, v] of want) if (pts[k] === undefined && acc + len >= v) pts[k] = [node, v - acc];
+    if (pts.a !== undefined && pts.f !== undefined) break;
+    acc += len;
+  }
+  if (!last) return false;
+  for (const [k] of want) if (pts[k] === undefined) pts[k] = [last, last.nodeValue.length];
+  root.focus({ preventScroll: true });
+  sel.setBaseAndExtent(pts.a[0], pts.a[1], pts.f[0], pts.f[1]);
+  return true;
+}
+
+
+// ---- Tabelas altas divididas por linhas entre páginas (motor de páginas "modelo") ----
+// A camada de faixas entre folhas é feita de floats e uma tabela não consegue "desviar" deles no meio: ela vai inteira para depois da faixa
+// (ou, se for mais alta que a folha, desligava a paginação do documento todo). Aqui as linhas da tabela são deslocadas por CSS gerado
+// (nada é gravado no HTML do documento): <style id="libano-word-split"> com regras por posição (nth-child) a partir do corpo.
+// As bordas "colapsadas" não acompanham linhas deslocadas, então a tabela dividida usa bordas separadas (aparência equivalente).
+function setWordSplitCss(css) {
+  let st = document.getElementById("libano-word-split");
+  if (!css) { if (st && st.textContent) st.textContent = ""; return; }
+  if (!st) { st = document.createElement("style"); st.id = "libano-word-split"; document.head.appendChild(st); }
+  st.textContent = css;
+}
+function wordCssPath(el, root) {
+  const segs = [];
+  for (let n = el; n && n !== root && n.parentElement; n = n.parentElement) segs.unshift(`>:nth-child(${Array.prototype.indexOf.call(n.parentElement.children, n) + 1})`);
+  return `[data-wsplit="1"]` + segs.join("");
+}
+function wordSplitModeCss(table, root) {
+  const sel = wordCssPath(table, root);
+  const c = table.querySelector("td,th");
+  const bw = c ? getComputedStyle(c).borderTopWidth : "1px";
+  // borda superior/esquerda na 1ª linha/coluna (na própria célula: a borda da tabela esticaria pelo espaço vazio entre as páginas)
+  return `${sel}{border-collapse:separate!important;border-spacing:0!important}${sel} td,${sel} th{border-top-width:0!important;border-left-width:0!important}${sel} tr:first-child>td,${sel} tr:first-child>th{border-top-width:${bw}!important}${sel} td:first-child,${sel} th:first-child{border-left-width:${bw}!important}`;
+}
+// Regras de deslocamento das linhas de uma parte (linhas from..to-1 da tabela) em `dy` px.
+function wordRowShiftCss(rows, from, to, dy, root) {
+  let css = "", j = from;
+  while (j < to) {
+    const parent = rows[j].parentElement;
+    let k = j;
+    while (k + 1 < to && rows[k + 1].parentElement === parent) k++;
+    const a = Array.prototype.indexOf.call(parent.children, rows[j]) + 1, b2 = Array.prototype.indexOf.call(parent.children, rows[k]) + 1;
+    css += `${wordCssPath(parent, root)}>:nth-child(n+${a}):nth-child(-n+${b2}){transform:translateY(${dy.toFixed(2)}px)}`;
+    j = k + 1;
+  }
+  return css;
 }
 
 // Normaliza as listas do editor de notas:
@@ -19009,8 +19154,8 @@ function WordDocs({ entity, openDocId, onConsumeOpenDoc, onOpenChange, closeSign
     if (!file) return;
     setImporting(true);
     try {
-      const { title, html, page_size, orientation, margins } = await importWordFile(file, { layout: true }); // PDF abre igual ao original
-      const inserted = await add({ title, content: html, preview: stripHtml(html).replace(/\s+/g, " ").trim().slice(0, 200), page_size: page_size || "a4", orientation: orientation || "retrato", margins: margins || "normal" });
+      const { title, html, page_size, orientation, margins, margin_left, margin_right } = await importWordFile(file, { layout: true }); // PDF abre igual ao original
+      const inserted = await add({ title, content: html, preview: stripHtml(html).replace(/\s+/g, " ").trim().slice(0, 200), page_size: page_size || "a4", orientation: orientation || "retrato", margins: margins || "normal", ...(margin_left != null ? { margin_left, margin_right } : {}) });
       if (inserted) { saveWordOriginal(inserted.id, file); setActiveDoc(inserted); } // guarda o arquivo exato para baixar idêntico depois
     } catch (err) {
       alert("Não foi possível importar: " + (err?.message || err));
@@ -19198,7 +19343,7 @@ function WordDocs({ entity, openDocId, onConsumeOpenDoc, onOpenChange, closeSign
               const text = stripHtml(patch.content).trim();
               fullPatch.preview = !text ? "" : text.slice(0, 200);
             }
-            update(activeDoc.id, fullPatch);
+            return update(activeDoc.id, fullPatch); // o editor espera o resultado (null = não gravou) para mostrar o estado e tentar de novo
           }}
         />
       )}
@@ -19458,6 +19603,27 @@ function useWordFormatting(bodyRef, onChange, pageRef, pageWidthCm, pageHeightPx
   const [symbolOpen, setSymbolOpen] = useState(false);
   const [pageNumOpen, setPageNumOpen] = useState(false);
   const [sectionBreakOpen, setSectionBreakOpen] = useState(false);
+  // Última posição do cursor DENTRO do corpo: botões da faixa/janelas/seletor de arquivo tiram a seleção do texto e o navegador
+  // jogava a inserção (imagem, tabela) no início ou no fim do documento.
+  const lastBodyRangeRef = useRef(null);
+  useEffect(() => {
+    const onSel = () => {
+      const el = bodyRef.current, s = window.getSelection();
+      if (!el || !s || !s.rangeCount) return;
+      const r = s.getRangeAt(0);
+      if (el.contains(r.startContainer) && el.contains(r.endContainer)) lastBodyRangeRef.current = r.cloneRange();
+    };
+    document.addEventListener("selectionchange", onSel);
+    return () => document.removeEventListener("selectionchange", onSel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const restoreBodySelection = () => {
+    const el = bodyRef.current, s = window.getSelection();
+    if (!el || !s) return;
+    if (s.rangeCount && el.contains(s.anchorNode)) return;
+    const r = lastBodyRangeRef.current;
+    if (r && el.contains(r.startContainer) && el.contains(r.endContainer)) { s.removeAllRanges(); s.addRange(r.cloneRange()); }
+  };
   const [crossRefOpen, setCrossRefOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
   const [linkBar, setLinkBar] = useState(null);
@@ -20153,7 +20319,8 @@ function useWordFormatting(bodyRef, onChange, pageRef, pageWidthCm, pageHeightPx
   const insertTable = (rows, cols, opts) => {
     const el = bodyRef.current;
     if (!el) return;
-    el.focus();
+    restoreBodySelection();
+    el.focus({ preventScroll: true });
     const table = document.createElement("table");
     table.className = "word-table" + (opts?.className ? " " + opts.className : "");
     for (let r = 0; r < rows; r++) {
@@ -20176,6 +20343,11 @@ function useWordFormatting(bodyRef, onChange, pageRef, pageWidthCm, pageHeightPx
     } else {
       el.append(table, after);
     }
+    // cursor na primeira célula (como no Word) em vez de perder o foco
+    try {
+      const first = table.querySelector("td, th");
+      if (first) { const r = document.createRange(); r.selectNodeContents(first); r.collapse(true); const s2 = window.getSelection(); s2.removeAllRanges(); s2.addRange(r); }
+    } catch { /* sem seleção */ }
     onChange();
   };
 
@@ -20205,6 +20377,7 @@ function useWordFormatting(bodyRef, onChange, pageRef, pageWidthCm, pageHeightPx
         const page = pageRef.current;
         const pages = await fileToPageImages(file, { pageClass: page?.className || "wordPage", pw: page?.offsetWidth || 794, ph: pageHeightPx || 1123 });
         if (!pages.length) throw new Error("o documento não tem conteúdo");
+        restoreBodySelection();
         bodyRef.current?.focus();
         document.execCommand("insertHTML", false, pages.map(u => `<p><img src="${u}" style="max-width:100%"></p>`).join(""));
         onChange();
@@ -20220,7 +20393,8 @@ function useWordFormatting(bodyRef, onChange, pageRef, pageWidthCm, pageHeightPx
       const dataUrl = await resizeImageToDataUrl(file, 1000, 1400, 0.75);
       const dim = await new Promise(res => { const im = new Image(); im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight }); im.onerror = () => res(null); im.src = dataUrl; });
       const body = bodyRef.current;
-      body?.focus();
+      restoreBodySelection(); // antes do focus(): focus() sem seleção levaria o cursor ao início do documento
+      body?.focus({ preventScroll: true });
       const before = new Set(body ? body.querySelectorAll("img") : []);
       document.execCommand("insertImage", false, dataUrl);
       // Dimensiona a imagem para caber na folha em que o cursor está (antes entrava no tamanho original e, quase sempre, não cabia no
@@ -22254,6 +22428,16 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
   // pausa), do mesmo jeito que o Word agrupa.
   const historyRef = useRef([]);
   const redoStackRef = useRef([]);
+  const historySelRef = useRef([]); // seleção (deslocamentos de texto) de cada passo de historyRef
+  const redoSelRef = useRef([]); // idem para redoStackRef
+  const baselineSelRef = useRef(null); // seleção do estado atual do histórico (linha de base)
+  const preEditSelRef = useRef(undefined); // seleção de ANTES da edição em andamento: é a que o desfazer devolve (ex.: o trecho que estava selecionado antes de aplicar negrito)
+  useEffect(() => {
+    const onBefore = (e) => { const el = bodyRef.current; if (el && el.contains(e.target) && preEditSelRef.current === undefined) preEditSelRef.current = textSelOffsets(el); };
+    document.addEventListener("beforeinput", onBefore, true); // no document: o corpo do editor pode ser (re)criado depois da montagem
+    return () => document.removeEventListener("beforeinput", onBefore, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const historyBaselineRef = useRef(doc.content || "");
   const docDirtyRef = useRef(false); // conteúdo diferente da linha de base do histórico (evita serializar o HTML a cada render)
   const historyTimer = useRef(null);
@@ -22329,6 +22513,9 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
     setMergeIndex(0);
     historyRef.current = [];
     redoStackRef.current = [];
+    historySelRef.current = [];
+    redoSelRef.current = [];
+    baselineSelRef.current = null;
     historyBaselineRef.current = doc.content || "";
     docDirtyRef.current = false;
     clearTimeout(historyTimer.current);
@@ -22361,6 +22548,13 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
   }, []);
 
   const savePending = useRef(false);
+  // Estado do salvamento mostrado na barra de status: saved | dirty | saving | error
+  const [saveState, setSaveState] = useState("saved");
+  const inFlightRef = useRef(0);
+  const retryTimer = useRef(null);
+  const draftTimer = useRef(null);
+  const lastInputAtRef = useRef(0);
+  const [recover, setRecover] = useState(null); // rascunho local mais novo que o documento salvo
   // Só envia o que mudou desde o último salvamento (o conteúdo do documento pode ter vários MB, principalmente PDF importado):
   // abrir e fechar sem editar, ou mudar só o título, não reenvia o corpo inteiro.
   const lastSavedRef = useRef(null);
@@ -22370,10 +22564,30 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
     if (last) {
       out = {};
       for (const k of Object.keys(patch)) if (patch[k] !== last[k]) out[k] = patch[k];
-      if (!Object.keys(out).length) return;
+      if (!Object.keys(out).length) { if (!savePending.current && inFlightRef.current === 0) setSaveState(s0 => (s0 === "dirty" ? "saved" : s0)); return; }
     }
     lastSavedRef.current = { ...(last || {}), ...patch };
-    onSave(out);
+    // "já salvo" só vale depois que o banco confirmar: se falhar, volta o valor anterior para a próxima tentativa reenviar tudo
+    const revert = () => { const cur = lastSavedRef.current || {}; for (const k of Object.keys(out)) cur[k] = last ? last[k] : undefined; lastSavedRef.current = cur; };
+    inFlightRef.current++;
+    setSaveState("saving");
+    const done = (ok) => {
+      inFlightRef.current = Math.max(0, inFlightRef.current - 1);
+      if (!ok) {
+        revert();
+        setSaveState("error");
+        clearTimeout(retryTimer.current);
+        retryTimer.current = setTimeout(() => { if (bodyRef.current) flushSaveRef.current(); }, 8000);
+        return;
+      }
+      if (inFlightRef.current === 0 && !savePending.current) {
+        setSaveState("saved");
+        if (out.content !== undefined) deleteWordDraft(doc.id); // salvo e confirmado: o rascunho local não é mais necessário
+      }
+    };
+    let res;
+    try { res = onSave(out); } catch (e) { console.error(e); done(false); return; }
+    Promise.resolve(res).then((r) => done(r !== null), (e) => { console.error(e); done(false); });
   };
   const thumbTimer = useRef(null);
   const scheduleThumb = (delay = 1500) => {
@@ -22382,6 +22596,7 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
     thumbTimer.current = setTimeout(async () => {
       const body = bodyRef.current, page = pageRef.current;
       if (!body || !page) return;
+      if (Date.now() - lastInputAtRef.current < 1500) { scheduleThumb(2000); return; } // não gera a miniatura (custo alto) no meio da digitação
       try {
         const t = await renderWordThumb(body, { pageClass: page.className, pw: page.offsetWidth, ph: currentPageDims().h, bg: pageColor || "#fff" });
         if (t) setWordThumb(doc.id, t);
@@ -22389,11 +22604,26 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
     }, delay);
   };
   useEffect(() => { scheduleThumb(2500); return () => clearTimeout(thumbTimer.current); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [doc.id]);
+  // Rascunho local (recuperação após queda): gravado logo depois de cada edição, sem esperar a rede
+  const writeDraft = () => {
+    const el = bodyRef.current;
+    if (!el || !doc?.id) return;
+    if (!savePending.current && inFlightRef.current === 0 && saveStateRef.current === "saved" && lastSavedRef.current?.content === el.innerHTML) return; // nada pendente: não recria um rascunho já desnecessário
+    saveWordDraft(doc.id, { content: el.innerHTML, ts: Date.now(), title, page_size: pageSize, orientation, margins, margin_left: marginLeftCm, margin_right: marginRightCm });
+  };
   const scheduleSave = (patch) => {
     clearTimeout(saveTimer.current);
     savePending.current = true;
-    if (patch.content !== undefined) scheduleThumb();
-    saveTimer.current = setTimeout(() => { savePending.current = false; persistPatch(typeof patch.content === "function" ? { ...patch, content: patch.content() } : patch); }, 600);
+    setSaveState(s0 => (s0 === "dirty" ? s0 : "dirty"));
+    if (patch.content !== undefined) {
+      scheduleThumb();
+      clearTimeout(draftTimer.current);
+      draftTimer.current = setTimeout(writeDraft, 400);
+    }
+    // documentos grandes: o envio (e o cache local da lista) custa mais, então espera um pouco mais; o rascunho local já protege o texto
+    const sz = lastSavedRef.current?.content?.length || 0;
+    const delay = sz > 5e6 ? 3000 : sz > 1e6 ? 1800 : sz > 3e5 ? 1000 : 600;
+    saveTimer.current = setTimeout(() => { savePending.current = false; persistPatch(typeof patch.content === "function" ? { ...patch, content: patch.content() } : patch); }, delay);
   };
 
   const handleTitleChange = (e) => {
@@ -22451,6 +22681,7 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const handleBodyInput = (e) => {
+    lastInputAtRef.current = Date.now();
     if (fmt.findHooks.current.busy) return; // substituindo vários achados: o onChange roda uma vez no fim
     if (fmt.findMatches.length) fmt.resetFindHighlights();
     fmt.recalcTabsInBlock?.(fmt.currentBlock?.());
@@ -22466,7 +22697,7 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
     }
     docDirtyRef.current = true;
     // Contagem de palavras e painel de títulos re-renderizam o editor inteiro: em documento grande, só depois de uma pausa na digitação.
-    const bigDoc = (bodyRef.current?.childElementCount || 0) > 400;
+    const bigDoc = (bodyRef.current?.childElementCount || 0) > 120;
     clearTimeout(statsTimer.current);
     const refreshStats = () => { const el = bodyRef.current; if (!el) return; setWordCount(countWords(el.innerHTML)); refreshNavHeadings(); };
     if (bigDoc) statsTimer.current = setTimeout(refreshStats, 400); else refreshStats();
@@ -22507,14 +22738,18 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
     const html = bodyRef.current?.innerHTML || "";
     if (html === historyBaselineRef.current) { docDirtyRef.current = false; return; }
     historyRef.current.push(historyBaselineRef.current);
+    historySelRef.current.push(preEditSelRef.current ?? baselineSelRef.current);
+    preEditSelRef.current = undefined;
     // Cada passo guarda o HTML inteiro: em documento grande (PDF importado, vários MB) 100 passos estourariam a memória do
     // celular. Limita também pelo tamanho total, descartando os passos mais antigos (sempre sobra ao menos 1).
     let total = 0;
     for (const h of historyRef.current) total += h.length;
-    while (historyRef.current.length > HISTORY_LIMIT || (total > HISTORY_CHAR_BUDGET && historyRef.current.length > 1)) total -= historyRef.current.shift().length;
+    while (historyRef.current.length > HISTORY_LIMIT || (total > HISTORY_CHAR_BUDGET && historyRef.current.length > 1)) { total -= historyRef.current.shift().length; historySelRef.current.shift(); }
     historyBaselineRef.current = html;
+    baselineSelRef.current = textSelOffsets(bodyRef.current);
     docDirtyRef.current = false;
     redoStackRef.current = [];
+    redoSelRef.current = [];
   };
 
   const placeCaretAtEnd = (el) => {
@@ -22529,7 +22764,7 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
   };
 
   // Desfazer/refazer: o cursor volta para onde o texto mudou (e não para o fim do documento) e a rolagem é mantida.
-  const restoreHtml = (html) => {
+  const restoreHtml = (html, savedSel) => {
     const el = bodyRef.current;
     if (!el) return;
     setSelectedImg(null);
@@ -22559,7 +22794,8 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
       off = afterText.length - q; // fim do trecho que mudou
     }
     let placed = false;
-    try {
+    try { placed = !!(savedSel && setTextSelOffsets(el, savedSel)); } catch { placed = false; } // seleção exata guardada no passo
+    if (!placed) try {
       const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       let acc = 0, node;
       while ((node = w.nextNode())) {
@@ -22596,23 +22832,29 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
     // primeiro Ctrl+Z desfaz só isso, voltando ao baseline.
     if (current !== historyBaselineRef.current) {
       redoStackRef.current.push(current);
-      restoreHtml(historyBaselineRef.current);
+      redoSelRef.current.push(textSelOffsets(bodyRef.current));
+      restoreHtml(historyBaselineRef.current, preEditSelRef.current ?? baselineSelRef.current);
+      preEditSelRef.current = undefined;
       return;
     }
     if (!historyRef.current.length) return;
     redoStackRef.current.push(historyBaselineRef.current);
+    redoSelRef.current.push(baselineSelRef.current);
     historyBaselineRef.current = historyRef.current.pop();
+    baselineSelRef.current = historySelRef.current.pop() || null;
     docDirtyRef.current = false;
-    restoreHtml(historyBaselineRef.current);
+    restoreHtml(historyBaselineRef.current, baselineSelRef.current);
   };
 
   const redo = () => {
     clearTimeout(historyTimer.current);
     if (!redoStackRef.current.length) return;
     historyRef.current.push(historyBaselineRef.current);
+    historySelRef.current.push(baselineSelRef.current);
     historyBaselineRef.current = redoStackRef.current.pop();
+    baselineSelRef.current = redoSelRef.current.pop() || null;
     docDirtyRef.current = false;
-    restoreHtml(historyBaselineRef.current);
+    restoreHtml(historyBaselineRef.current, baselineSelRef.current);
   };
 
   // ---- AutoCorreção ao digitar (lib/wordAutocorrect.js, port do WordCraft): aspas inteligentes,
@@ -22740,6 +22982,8 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
     return true;
   };
   const handleEditorKeyDown = (e) => {
+    // seleção de antes de uma edição pelo teclado (formatações por atalho mexem no DOM sem disparar beforeinput)
+    if (preEditSelRef.current === undefined && (e.key.length === 1 || e.key === "Enter" || e.key === "Backspace" || e.key === "Delete" || e.key === "Tab") && !((e.ctrlKey || e.metaKey) && /^[cazy]$/i.test(e.key))) preEditSelRef.current = textSelOffsets(bodyRef.current);
     const mod = e.ctrlKey || e.metaKey;
     if (e.altKey && !mod && (e.key === "=" || e.code === "Equal")) { e.preventDefault(); insertEquationInline(); return; }
     if (e.altKey && !mod && !e.shiftKey && e.code === "KeyX" && !/Mac/i.test(navigator.platform)) { e.preventDefault(); autocorrect.current.toggleUnicode(); return; }
@@ -23564,7 +23808,7 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
   const syncPageBreaksCore = () => {
     const body = bodyRef.current;
     const layer = gapLayerRef.current;
-    const clearGaps = () => { if (layer && layer.firstChild) { layer.textContent = ""; delete layer.dataset.sig; } if (layer) layer.classList.remove("wgModel"); if (body) { body.__pageModel = null; if (body.style.minHeight) body.style.minHeight = ""; } };
+    const clearGaps = () => { if (layer && layer.firstChild) { layer.textContent = ""; delete layer.dataset.sig; } if (layer) layer.classList.remove("wgModel"); if (body) { body.__pageModel = null; if (body.style.minHeight) body.style.minHeight = ""; } setWordSplitCss(""); };
     if (body) body.__pageWhy = "";
     if (!body || body.closest(".wordPage-draft")) { if (body) body.__pageWhy = "layout"; clearGaps(); return; }
     if (body.querySelector(":scope > .pdf-import-page")) { // PDF importado: cada folha é um bloco e a separação é por margem (CSS), sem a camada de faixas
@@ -23641,6 +23885,11 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
       const prevDisplay = layer.style.display;
       layer.style.display = "none"; // sem faixas = altura natural
       body.style.minHeight = "";
+      body.setAttribute("data-wsplit", "1"); // escopo das regras de tabela dividida (atributo do corpo, não faz parte do conteúdo salvo)
+      setWordSplitCss("");
+      const splitTables = new Set(flatPageBlocks(body).filter(t => t.tagName === "TABLE" && t.rows.length >= 4 && t.getBoundingClientRect().height / sc > C * 0.2));
+      let modeCss = "";
+      if (splitTables.size) { for (const t of splitTables) modeCss += wordSplitModeCss(t, body); setWordSplitCss(modeCss); }
       const kids = flatPageBlocks(body).filter(inFlow);
       if (!kids.length) { layer.style.display = prevDisplay; return false; }
       const px = (v) => parseFloat(v) || 0;
@@ -23684,17 +23933,40 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
             if (extra > 0) b.lines[nl - 1] += extra;
           }
         }
+        if (splitTables.has(k)) { // tabela alta: pode ser dividida entre linhas
+          const rows = Array.from(k.rows);
+          const rt = rows.map(r => (r.getBoundingClientRect().top - bodyTop) / sc);
+          const first = Math.max(0, rt[0] - tops[i]);
+          const lines = rt.map((t, j) => Math.max(0, (j + 1 < rt.length ? rt[j + 1] : tops[i] + b.height) - t));
+          lines[0] += first;
+          b.lines = lines; b.keepTogether = false;
+          b.table = { rows, first };
+        }
         blocks.push(b);
       });
       if (blocks.length && blocks[0].kind !== "break" && tops[0] > padTop) blocks[0].height += tops[0] - padTop; // margem superior do 1º bloco
       const res = paginate(blocks, { pageHeight: C });
       if (res.oversize.length) { layer.style.display = prevDisplay; body.__pageWhy = "oversize"; return false; } // bloco indivisível maior que a página
       const np = res.pageCount;
-      const msig = ["m", ph, padTop, padBot, np, res.used.map(u => Math.round(u * 10)).join(",")].join("|");
+      const blockOfId = new Map(blocks.map(b => [b.id, b]));
+      const inTable = (k) => { // a divisa entre as páginas k e k+1 passa por dentro de uma tabela dividida (as linhas é que se deslocam)
+        const a = res.pages[k], c2 = res.pages[k + 1];
+        if (!a || !c2 || !a.length || !c2.length) return false;
+        const la = a[a.length - 1];
+        return la.id === c2[0].id && !!blockOfId.get(la.id)?.table;
+      };
+      const msig = ["m", ph, padTop, padBot, np, res.used.map(u => Math.round(u * 10)).join(","), Array.from({ length: Math.max(0, np - 1) }, (_, k) => (inTable(k) ? 1 : 0)).join("")].join("|");
       if (layer.dataset.sig !== msig) {
         layer.textContent = "";
         let prev = 0;
         for (let k = 0; k < np - 1; k++) {
+          if (inTable(k)) { // faixa por posição absoluta (um float não abriria espaço dentro da tabela): as linhas já foram deslocadas para depois dela
+            const ag = document.createElement("div"); ag.className = "wg-gap wg-abs";
+            ag.style.top = (k * ph + padTop + res.used[k]) + "px"; ag.style.height = (ph - res.used[k]) + "px";
+            ag.style.setProperty("--wg-pb", (ph - padTop - res.used[k]) + "px");
+            layer.append(ag);
+            continue;
+          }
           const start = k * ph + padTop + res.used[k]; // onde termina o conteúdo da página k
           const sp = document.createElement("div"); sp.className = "wg-sp"; sp.style.height = (start - prev) + "px";
           const gap = document.createElement("div"); gap.className = "wg-gap"; gap.style.height = (ph - res.used[k]) + "px";
@@ -23706,6 +23978,33 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
       }
       body.style.minHeight = np * ph + "px";
       layer.style.display = prevDisplay;
+      if (splitTables.size) { // com a camada ativa, mede onde cada parte da tabela está e desloca até a posição que o modelo calculou
+        let css = modeCss;
+        const byBlock = new Map();
+        res.pages.forEach((items, pgIdx) => items.forEach(it => { const b = blockOfId.get(it.id); if (b && b.table) { if (!byBlock.has(it.id)) byBlock.set(it.id, []); byBlock.get(it.id).push({ pg: pgIdx, ...it }); } }));
+        for (const [id, parts] of byBlock) {
+          const b = blockOfId.get(id), rows = b.table.rows, tbl = kids[id];
+          const bTop = body.getBoundingClientRect().top;
+          for (const part of parts) {
+            const actual = (rows[part.from].getBoundingClientRect().top - bTop) / sc;
+            const desired = part.pg * ph + padTop + part.offset + (part.from === 0 ? b.table.first : 0);
+            const dy = desired - actual;
+            if (Math.abs(dy) > 0.5) css += wordRowShiftCss(rows, part.from, part.to, dy, body);
+            if (part.from > 0) { // 1ª linha da parte que continua na página seguinte: ganha a borda superior (as outras linhas só têm a de baixo)
+              const bw = getComputedStyle(rows[0].cells[0] || rows[0]).borderTopWidth || "1px";
+              const rp = wordCssPath(rows[part.from], body);
+              css += `${rp}>td,${rp}>th{border-top-width:${bw}!important}`;
+            }
+          }
+          const last = parts[parts.length - 1];
+          const actualEnd = (tbl.getBoundingClientRect().bottom - bTop) / sc + (parseFloat(getComputedStyle(tbl).marginBottom) || 0);
+          const desiredEnd = last.pg * ph + padTop + last.offset + last.height;
+          const extra = desiredEnd - actualEnd;
+          if (Math.abs(extra) > 0.5) css += `${wordCssPath(tbl, body)}{margin-bottom:${((parseFloat(getComputedStyle(tbl).marginBottom) || 0) + extra).toFixed(2)}px!important}`;
+          setWordSplitCss(css); // aplica já: as tabelas seguintes são medidas com este deslocamento
+        }
+        setWordSplitCss(css);
+      }
       const need = Math.max(1, Math.ceil((contentBottom() - 1) / ph));
       if (Math.abs(need - np) > 1) { console.info("[Libano] motor de páginas (modelo): previsto", np, "obtido", need, "- usando o clássico"); body.__pageWhy = "mismatch"; return false; }
       const pageByEl = new Map();
@@ -23713,7 +24012,10 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
       body.__pageModel = { pageByEl, pageCount: np };
       return true;
     };
-    if (pageEngine === "model") {
+    // Tabela alta só se divide entre linhas no motor "modelo": documentos com tabela maior que ~20% da folha usam o modelo mesmo no Clássico.
+    const wantModel = pageEngine === "model" || flatPageBlocks(body).some(t => t.tagName === "TABLE" && t.rows.length >= 4 && t.getBoundingClientRect().height / sc > C * 0.2);
+    if (!wantModel) setWordSplitCss(""); // sem tabela dividida: remove regras de um layout anterior
+    if (wantModel) {
       let applied = false;
       try { applied = layoutWithPageModel(); } catch (err) { console.warn("[Libano] motor de páginas (modelo) falhou, usando o clássico:", err); body.__pageWhy = "error"; }
       if (applied) return;
@@ -24668,7 +24970,9 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
 
   const flushSave = () => {
     clearTimeout(saveTimer.current);
+    clearTimeout(draftTimer.current);
     savePending.current = false;
+    writeDraft();
     persistPatch(currentPatch());
   };
   // Estado "já salvo" de partida: o documento como foi aberto (depois que o conteúdo entrou no editor).
@@ -24686,8 +24990,40 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
     const onPageHide = () => { if (savePending.current) flushSaveRef.current(); };
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("pagehide", onPageHide);
-    return () => { document.removeEventListener("visibilitychange", onHide); window.removeEventListener("pagehide", onPageHide); };
+    // fechar/recarregar com alteração ainda não confirmada: o navegador pergunta antes (o rascunho local também fica guardado)
+    const onBeforeUnload = (e) => { if (savePending.current || inFlightRef.current > 0 || retryTimer.current && saveStateRef.current === "error") { flushSaveRef.current(); e.preventDefault(); e.returnValue = ""; } };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => { document.removeEventListener("visibilitychange", onHide); window.removeEventListener("pagehide", onPageHide); window.removeEventListener("beforeunload", onBeforeUnload); clearTimeout(retryTimer.current); clearTimeout(draftTimer.current); };
   }, []);
+  const saveStateRef = useRef("saved");
+  saveStateRef.current = saveState;
+  // Ao abrir: se há rascunho local mais novo que o documento salvo (e diferente), oferece recuperar
+  useEffect(() => {
+    let alive = true;
+    setRecover(null);
+    const t = setTimeout(async () => {
+      const d = await loadWordDraft(doc.id);
+      if (!alive || !d) return;
+      const savedAt = Date.parse(doc.updated_at || "") || 0;
+      const cur = bodyRef.current?.innerHTML || "";
+      if (d.content === cur || d.content === (doc.content || "") || (d.ts || 0) <= savedAt) { deleteWordDraft(doc.id); return; }
+      setRecover(d);
+    }, 600);
+    return () => { alive = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc?.id]);
+  const applyRecovery = () => {
+    const d = recover; const el = bodyRef.current;
+    if (!d || !el) return;
+    commitHistoryCheckpoint(); // o texto atual continua acessível com Ctrl+Z
+    el.innerHTML = d.content;
+    el.focus({ preventScroll: true });
+    setRecover(null);
+    handleBodyInput();
+    commitHistoryCheckpoint();
+    flushSave();
+  };
+  const discardRecovery = () => { setRecover(null); deleteWordDraft(doc.id); };
 
   const handleClose = () => {
     flushSave();
@@ -24764,6 +25100,17 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
       const el = bodyRef.current;
       if (!el) return;
       const frag = document.createRange().createContextualFragment(imp.html);
+      const hadContentBefore = !!el.querySelector(".pdf-import-page, img, table") || stripHtml(el.innerHTML).replace(/\s+/g, "").length > 0;
+      // o importador rico traz metadados de página e faixas de cabeçalho/rodapé: num documento que já tem conteúdo eles não se aplicam
+      if (hadContentBefore) frag.querySelectorAll(".word-page-meta, .word-header-band, .word-footer-band, .word-header-band-first, .word-footer-band-first, .word-header-band-even, .word-footer-band-even").forEach(n => n.remove());
+      else { // documento em branco: o layout do arquivo (margens superior/inferior, comentários) passa para o marcador do documento
+        const fm = frag.querySelector(".word-page-meta");
+        if (fm) {
+          let em = el.querySelector(":scope > .word-page-meta");
+          if (em) Object.assign(em.dataset, fm.dataset); else el.insertBefore(fm.cloneNode(true), el.firstChild);
+          fm.remove();
+        }
+      }
       const firstNew = frag.firstElementChild;
       const isPdf = /\.pdf$/i.test(file.name) || file.type === "application/pdf";
       const hasContent = !!el.querySelector(".pdf-import-page, img, table") || stripHtml(el.innerHTML).replace(/\s+/g, "").length > 0;
@@ -24773,6 +25120,7 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
         if (imp.page_size) setPageSize(imp.page_size);
         if (imp.orientation) setOrientation(imp.orientation);
         if (imp.margins) setMargins(imp.margins);
+        if (imp.margin_left != null) { setMarginLeftCm(imp.margin_left); setMarginRightCm(imp.margin_right); scheduleSave({ margin_left: imp.margin_left, margin_right: imp.margin_right }); }
         if (imp.title && (!title.trim() || title.trim() === "Documento sem título")) setTitle(imp.title);
       } else if (!(isPdf && el.querySelector(":scope > .pdf-import-page"))) {
         // já tem conteúdo (que não é só PDF): o arquivo novo começa numa página nova
@@ -27628,6 +27976,13 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
           </>)}
         </div>
 
+        {recover && (
+          <div className="wordRecoverBar" role="alert">
+            <span>Há alterações deste documento que não foram salvas (rascunho de {new Date(recover.ts).toLocaleString("pt-BR")}).</span>
+            <button onClick={applyRecovery}>Recuperar</button>
+            <button onClick={discardRecovery}>Descartar</button>
+          </div>
+        )}
         <div className="wordPageAreaRow">
         {navPaneOpen && (
           <div className="wordNavPane">
@@ -27787,7 +28142,13 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
                 lang={docLanguage || undefined}
                 onInput={handleBodyInput}
                 onBeforeInput={(e) => { typingRef.current = true; handleTrackedBeforeInput(e); }}
-                onPaste={(e) => { insertSanitizedPaste(e); handleBodyInput(); }}
+                onPaste={(e) => {
+                  const imgFile = !e.clipboardData?.getData("text/html") && !e.clipboardData?.getData("text/plain") ? Array.from(e.clipboardData?.files || []).find(f => /^image\//.test(f.type)) : null;
+                  if (imgFile) { e.preventDefault(); fmt.insertImageFile(imgFile); return; }
+                  commitHistoryCheckpoint(); // a colagem vira um passo próprio de desfazer
+                  insertWordPaste(e); handleBodyInput(); commitHistoryCheckpoint();
+                  requestAnimationFrame(() => keepCaretVisible());
+                }}
                 onMouseDown={(e) => { lastMouseY.current = e.clientY; handleTableResizeMouseDown(e); }}
                 onClick={(e) => {
                   const anchor = e.target.closest?.(".word-comment-anchor");
@@ -27864,6 +28225,7 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
               ? [wordGoal.total > 0 ? `${wordCount.words.toLocaleString("pt-BR")} / ${wordGoal.total.toLocaleString("pt-BR")} (${Math.min(100, Math.round(wordCount.words / wordGoal.total * 100))}%)` : "", wordGoal.daily > 0 ? `hoje ${Math.max(0, wordCount.words - wordGoal.base).toLocaleString("pt-BR")} / ${wordGoal.daily.toLocaleString("pt-BR")}` : ""].filter(Boolean).join(" · ")
               : "Meta de escrita"}
           </button>
+          <span className={"wordSaveState " + saveState} data-tip="Salvamento" data-tipdesc={saveState === "error" ? "Não foi possível salvar agora. O texto está guardado neste aparelho e o Líbano tenta de novo sozinho." : saveState === "saved" ? "Todas as alterações foram salvas." : "Salvando as últimas alterações."} onClick={() => { if (saveState !== "saved") flushSave(); }}>{saveState === "saved" ? "Salvo" : saveState === "saving" ? "Salvando…" : saveState === "error" ? "Erro ao salvar — tentando de novo" : "Alterações não salvas"}</span>
           {trackChanges && <span className="wordStatusBadge"><Pencil size={11}/> Controlando Alterações</span>}
           {docProtected && <span className="wordStatusBadge"><Lock size={11}/> Protegido</span>}
           <span className="wordStatusSpacer"/>
@@ -28448,5 +28810,16 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
   );
 }
 
+
+// Gancho só do modo de desenvolvimento (removido do build de produção): monta o editor do Word isolado para os testes em tests/editor-real.
+if (import.meta.env.DEV) {
+  window.__mountWord = (doc, extra = {}) => {
+    const host = document.createElement("div");
+    host.id = "__wordtest";
+    document.body.appendChild(host);
+    window.__wordSaves = [];
+    createRoot(host).render(<WordEditor doc={doc} onClose={() => {}} onSave={(p) => window.__wordSaves.push(p)} onNew={() => {}} docsList={[]} {...extra}/>);
+  };
+}
 
 createRoot(document.getElementById("root")).render(<><Root/><UpdateBanner/></>);

@@ -1875,6 +1875,7 @@ h1{font-size:23px}
 .wordGapLayer{height:0;position:relative;z-index:2;pointer-events:none}
 .wordGapLayer .wg-sp{float:right;clear:right;width:0}
 .wordGapLayer .wg-gap{float:right;clear:right;width:100%;position:relative}
+.wordGapLayer .wg-gap.wg-abs{position:absolute;float:none;clear:none;left:0;right:0;width:auto}
 .wordGapLayer .wg-gap::after{content:"";position:absolute;left:0;right:0;top:calc(var(--wg-pb,0px) - 9px);height:18px;background:var(--pb-bg,#54575c);box-shadow:0 0 0 100vmax var(--pb-bg,#54575c);clip-path:inset(0 -100vmax)}
 .wordPage:not(.wordPage-draft) .wordRichBody .word-page-break:not(.word-section-break){margin:0;border:0;height:24px;text-align:left}
 .wordPage:not(.wordPage-draft) .wordRichBody .word-page-break:not(.word-section-break) span{display:none}
@@ -3499,3 +3500,10 @@ body:has(.mobileTabBarPanel.open):has(.abMini:not(.muMini)) .muMini{bottom:206px
 .bankFresh.warn i{background:#f0b429}
 .bankFresh.old i{background:#ff5c5c}
 .bankFresh.old{color:#ff9a9a}
+
+/* Estado de salvamento e recuperação de rascunho do Word */
+.wordSaveState{display:inline-flex;align-items:center;gap:4px;font-size:12px;opacity:.85;cursor:default}
+.wordSaveState.dirty,.wordSaveState.saving{color:var(--accent,#2f6fed)}
+.wordSaveState.error{color:#e5484d;font-weight:700;cursor:pointer;opacity:1}
+.wordRecoverBar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 14px;background:#fff4d6;color:#4a3b00;border-bottom:1px solid #e8c766;font-size:13px}
+.wordRecoverBar button{border:1px solid #c9a227;background:#fff;color:#4a3b00;border-radius:6px;padding:3px 10px;cursor:pointer;font-weight:600}

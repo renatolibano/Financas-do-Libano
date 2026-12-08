@@ -1781,7 +1781,18 @@ export async function importWordFile(file, opts = {}) {
     case "rtf": return finish(rtfToFlow(decodeText(buf)), base);
     case "tex": case "latex": case "ltx": { const r = latexToFlow(decodeText(buf)); return finish(r.flow, r.title || base); }
     case "odt": { const r = await odtToFlow(buf); return finish(r.flow, r.title || base); }
-    case "docx": { const r = await docxToFlow(buf); return finish(r.flow, base); }
+    case "docx": {
+      // importador de alta fidelidade (estilos, tabelas, cabeçalhos, notas, seções...); se falhar, cai no importador simples
+      try {
+        const { docxToHtmlRich } = await import("./wordDocxImport");
+        const r = await docxToHtmlRich(buf);
+        if (r.warnings?.length) console.info("[Libano] DOCX importado com limitações:", r.warnings.join("; "));
+        return { title: base, html: r.html, page_size: r.page_size, orientation: r.orientation, margins: r.margins, margin_left: r.margin_left, margin_right: r.margin_right, warnings: r.warnings };
+      } catch (e) {
+        console.warn("[Libano] importador DOCX rico falhou, usando o simples:", e);
+        const r = await docxToFlow(buf); return finish(r.flow, base);
+      }
+    }
     case "pdf": { const { pdfFileToWordHtml } = await import("./pdfToWord"); const r = await pdfFileToWordHtml(file, opts); return { ...r, title: r.title || base }; }
     default: throw new Error("Formato não suportado. Use .docx, .odt, .rtf, .html, .md, .txt, .tex ou .pdf.");
   }

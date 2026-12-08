@@ -7,6 +7,7 @@ import {
   Math as DocxMath, MathRun, MathFraction, MathRadical, MathSuperScript, MathSubScript, MathSubSuperScript, MathSum, MathIntegral,
   MathRoundBrackets, MathSquareBrackets, MathCurlyBrackets, MathAngledBrackets, MathFunction, MathLimitLower, MathLimitUpper,
   SimpleField, TabStopType, LeaderType, NumberFormat, SectionType,
+  Bookmark, InternalHyperlink, ExternalHyperlink, Tab, LineRuleType, InsertedTextRun, DeletedTextRun, CommentRangeStart, CommentRangeEnd, CommentReference, FootnoteReferenceRun, ShadingType,
 } from "docx";
 import { parseEquation, toLinear } from "./wordMath";
 import { PAGE_SIZES } from "./wordPageSizes";
@@ -89,6 +90,49 @@ function parseFirstLine(el) {
   const v = parseFloat(m[1]) * ({ cm: 566.93, px: 15, pt: 20, in: 1440, em: 240 })[m[2]];
   return v > 0 ? Math.round(v) : undefined;
 }
+// px/pt/cm/in/em -> twips (1/20 pt). "0", "0px" -> 0; auto/%/vazio -> undefined.
+function toTwips(v) {
+  const m = /^(-?[\d.]+)(cm|px|pt|in|em|mm)?$/.exec((v || "").trim());
+  if (!m) return undefined;
+  const n = parseFloat(m[1]);
+  if (!m[2]) return n === 0 ? 0 : undefined;
+  return Math.round(n * ({ cm: 566.93, mm: 56.693, px: 15, pt: 20, in: 1440, em: 240 })[m[2]]);
+}
+// Espaçamento, recuos, entrelinha e sombreamento do parágrafo (o que o importador de .docx grava como estilo inline).
+function parseParaFmt(el) {
+  const st = el.style;
+  if (!st) return undefined;
+  const f = {};
+  const set = (k, v) => { if (v !== undefined) f[k] = v; };
+  set("left", toTwips(st.marginLeft)); set("right", toTwips(st.marginRight)); set("first", toTwips(st.textIndent));
+  set("before", toTwips(st.marginTop)); set("after", toTwips(st.marginBottom));
+  const lh = (st.lineHeight || "").trim();
+  if (/^[\d.]+$/.test(lh)) { f.line = Math.round(parseFloat(lh) * 240); f.lineRule = LineRuleType.AUTO; }
+  else if (lh) { const t = toTwips(lh); if (t) { f.line = t; f.lineRule = LineRuleType.EXACT; } }
+  if (st.backgroundColor && st.backgroundColor !== "transparent") { const hx = rgbToHex(st.backgroundColor); if (hx) f.shade = hx; }
+  return Object.keys(f).length ? f : undefined;
+}
+function paraOpts(b, noIndent) {
+  const f = b.fmt || {};
+  const o = { alignment: alignMap(b.align) };
+  const ind = {};
+  if (!noIndent) {
+    if (f.left) ind.left = f.left;
+    if (f.right) ind.right = f.right;
+    if (f.first > 0) ind.firstLine = f.first; else if (f.first < 0) ind.hanging = -f.first;
+    if (ind.firstLine === undefined && ind.hanging === undefined && b.firstLine) ind.firstLine = b.firstLine;
+  }
+  if (Object.keys(ind).length) o.indent = ind;
+  const sp = {};
+  if (f.before !== undefined) sp.before = f.before;
+  if (f.after !== undefined) sp.after = f.after;
+  if (f.line) { sp.line = f.line; sp.lineRule = f.lineRule; }
+  if (Object.keys(sp).length) o.spacing = sp;
+  if (f.shade) o.shading = { type: ShadingType.CLEAR, fill: f.shade, color: "auto" };
+  return o;
+}
+function bandAlign(el) { const f = el.firstElementChild; return parseAlign(f && f.style && f.style.textAlign ? f : el); }
+
 function parseAlign(el) {
   const a = el.style?.textAlign || "";
   if (a === "center") return "center";
@@ -117,12 +161,31 @@ export function collectRuns(node, ctx) {
     runs.push({ ...ctx, text: node.querySelector(".wf-result")?.textContent || "", ...(wordField ? { field: { code: node.dataset.code } } : {}) });
     return runs;
   }
-  if (node.classList?.contains("word-del")) return runs; // trecho marcado como excluído (Controlar Alterações) — não sai na exportação
+  if (node.classList?.contains("word-del") && !ctx._t) return runs; // trecho marcado como excluído (Controlar Alterações) — não sai na exportação (PDF/outros formatos)
   if (node.classList?.contains("word-pagenum")) { runs.push({ pageField: node.dataset.fmt || "label", ...ctx }); return runs; } // campo de número de página — vira campo dinâmico de verdade na exportação
   if (node.tagName === "BR") { runs.push({ text: "\n", ...ctx }); return runs; }
-  if (node.tagName === "IMG") { runs.push({ image: node.getAttribute("src"), alt: node.getAttribute("alt") || "" }); return runs; }
+  if (node.tagName === "IMG") {
+    const px = (v) => { const t = toTwips(v); return t ? Math.round(t / 15) : undefined; };
+    let w = px(node.style?.width) || parseInt(node.getAttribute("width"), 10) || undefined, h = px(node.style?.height) || parseInt(node.getAttribute("height"), 10) || undefined;
+    const nw = parseInt(node.dataset?.nw, 10), nh = parseInt(node.dataset?.nh, 10);
+    if (!w && nw) w = nw;
+    if (w && !h && nw && nh) h = Math.round(w * nh / nw);
+    if (!w && !h && nw && nh) { w = nw; h = nh; }
+    runs.push({ image: node.getAttribute("src"), alt: node.getAttribute("alt") || "", w, h });
+    return runs;
+  }
+  if (ctx._t && node.tagName === "SPAN" && node.id && !node.textContent && !node.children.length) { runs.push({ bookmark: node.id }); return runs; }
+  if (ctx._t && node.classList?.contains("word-footnote-ref")) { runs.push({ footnote: node.dataset.fn || node.textContent }); return runs; }
+  if (ctx._t && node.classList?.contains("word-comment-anchor") && node.dataset?.cid) {
+    runs.push({ commentStart: node.dataset.cid });
+    Array.from(node.childNodes).forEach((child) => { runs = runs.concat(collectRuns(child, ctx)); });
+    runs.push({ commentEnd: node.dataset.cid });
+    return runs;
+  }
 
   const next = { ...ctx };
+  if (ctx._t && node.classList?.contains("word-ins")) next.ins = true;
+  if (ctx._t && node.classList?.contains("word-del")) next.del = true;
   const tag = node.tagName;
   if (tag === "B" || tag === "STRONG") next.bold = true;
   if (tag === "I" || tag === "EM") next.italic = true;
@@ -138,7 +201,11 @@ export function collectRuns(node, ctx) {
     if (style.backgroundColor && style.backgroundColor !== "transparent") next.highlight = rgbToHex(style.backgroundColor) || next.highlight;
     const fw = style.fontWeight;
     if (fw === "bold" || (fw && parseInt(fw, 10) >= 700)) next.bold = true;
+    else if (fw === "normal" || (fw && parseInt(fw, 10) < 700)) next.bold = false; // negrito desligado de propósito (ex.: título que não é negrito no Word)
     if (style.fontStyle === "italic") next.italic = true;
+    else if (style.fontStyle === "normal") next.italic = false;
+    if (style.textTransform === "uppercase") next.caps = true;
+    if (style.fontVariant === "small-caps" || style.fontVariantCaps === "small-caps") next.smallCaps = true;
     const td = style.textDecorationLine || style.textDecoration || "";
     if (td.includes("underline")) next.underline = true;
     if (td.includes("line-through")) next.strike = true;
@@ -206,6 +273,14 @@ async function preprocessExportHtml(html) {
     } catch { shape.remove(); }
   }
 
+  // tamanho natural das imagens (o HTML é reanalisado fora da página, onde as imagens não carregam) para exportar com as proporções certas
+  for (const img of Array.from(container.querySelectorAll("img"))) {
+    if (!/^data:image\//.test(img.getAttribute("src") || "")) continue;
+    try {
+      const probe = await new Promise((res, rej) => { const el = new Image(); el.onload = () => res(el); el.onerror = rej; el.src = img.getAttribute("src"); });
+      img.dataset.nw = String(probe.naturalWidth); img.dataset.nh = String(probe.naturalHeight);
+    } catch { /* imagem inválida: segue sem dimensões */ }
+  }
   for (const img of Array.from(container.querySelectorAll("img"))) {
     const filter = img.style.filter, opacity = img.style.opacity;
     if (!filter && !opacity) continue;
@@ -221,17 +296,23 @@ async function preprocessExportHtml(html) {
 
 // Converte o HTML do documento numa lista de blocos normalizados, usada por
 // AMBOS os exportadores (.docx e PDF) — evita duas implementações divergentes.
-function parseBlocks(html) {
+function parseBlocks(html, opts = {}) {
+  const tracked = !!opts.tracked; // modo .docx: mantém alterações controladas, comentários e notas de rodapé como elementos reais
+  const CR = (n) => collectRuns(n, tracked ? { _t: 1 } : {});
   const container = document.createElement("div");
   container.innerHTML = html || "";
   const blocks = [];
+  let sink = blocks; // destino dos blocos (as células de tabela usam uma lista própria)
+  const footnoteDefs = {}, comments = [];
+  const bookmarkIds = new Set();
   let header = null, headerFirst = null, footer = null, footerFirst = null, headerEven = null, footerEven = null;
   // cabeçalho/rodapé próprios de uma seção (faixa marcada com data-secband, na posição da seção): índice da seção (0 = 1ª) -> faixa
   let secIdx = 0;
   const secHeaders = {}, secFooters = {};
 
   const pushParagraphLike = (el, type = "paragraph", extra = {}) => {
-    blocks.push({ type, align: parseAlign(el), firstLine: parseFirstLine(el), runs: collectRuns(el, {}), ...extra });
+    if (tracked && el.id && /^H[1-6]$/.test(el.tagName)) bookmarkIds.add(el.id);
+    sink.push({ type, align: parseAlign(el), firstLine: parseFirstLine(el), fmt: parseParaFmt(el), runs: (tracked && el.id && /^H[1-6]$/.test(el.tagName) ? [{ bookmark: el.id }] : []).concat(CR(el)), ...extra });
   };
 
   const walkListItems = (listEl, ordered, level = 0) => {
@@ -241,27 +322,83 @@ function parseBlocks(html) {
       const runs = [];
       Array.from(li.childNodes).forEach((ch) => {
         if (ch.nodeType === Node.ELEMENT_NODE && (ch.tagName === "UL" || ch.tagName === "OL")) return;
-        runs.push(...collectRuns(ch, {}));
+        runs.push(...CR(ch));
       });
-      blocks.push({ type: "list", ordered, level, runs, align: parseAlign(li) });
+      sink.push({ type: "list", ordered, level, runs, align: parseAlign(li), fmt: parseParaFmt(li) });
       if (nestedList) walkListItems(nestedList, nestedList.tagName === "OL", level + 1);
     });
   };
 
+  const cellBorders = (td) => {
+    const o = {};
+    for (const [k, side] of [["Top", "top"], ["Left", "left"], ["Bottom", "bottom"], ["Right", "right"]]) {
+      const sty = td.style["border" + k + "Style"], w = parseFloat(td.style["border" + k + "Width"]);
+      if (sty === "none" || (!sty && w === 0)) o[side] = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
+      else if (sty) o[side] = { style: sty === "dashed" ? BorderStyle.DASHED : sty === "dotted" ? BorderStyle.DOTTED : sty === "double" ? BorderStyle.DOUBLE : BorderStyle.SINGLE, size: Math.max(2, Math.round((w || 1) * 6)), color: (rgbToHex(td.style["border" + k + "Color"]) || "000000").replace("#", "") };
+    }
+    return Object.keys(o).length ? o : undefined;
+  };
   const walkTable = (tableEl) => {
-    const rows = Array.from(tableEl.querySelectorAll("tr")).map((tr) =>
-      Array.from(tr.children).map((td) => ({
-        text: stripHtmlLocal(td.innerHTML).trim(),
-        colspan: parseInt(td.getAttribute("colspan") || "1", 10),
-        shading: td.style.backgroundColor ? rgbToHex(td.style.backgroundColor) : null,
-        valign: td.style.verticalAlign || null,
-      }))
+    const cols = Array.from(tableEl.querySelectorAll(":scope > colgroup > col")).map((c) => parseFloat(c.style.width)).filter((n) => n > 0);
+    const rows = Array.from(tableEl.querySelectorAll("tr")).filter((tr) => tr.closest("table") === tableEl).map((tr) =>
+      Array.from(tr.children).map((td) => {
+        const saved = sink; sink = [];
+        const blockKids = Array.from(td.children).filter((c) => /^(P|DIV|H[1-6]|UL|OL|TABLE|BLOCKQUOTE)$/.test(c.tagName));
+        if (blockKids.length && Array.from(td.childNodes).every((n) => n.nodeType !== 3 || !n.textContent.trim() || true)) {
+          Array.from(td.childNodes).forEach((n) => {
+            if (n.nodeType === 3) { if (n.textContent.trim()) sink.push({ type: "paragraph", align: "left", runs: [{ text: n.textContent }] }); }
+            else if (n.nodeType === 1) emitBlock(n);
+          });
+        } else sink.push({ type: "paragraph", align: parseAlign(td), runs: CR(td) });
+        const cellBlocks = sink; sink = saved;
+        return {
+          text: stripHtmlLocal(td.innerHTML).trim(),
+          blocks: cellBlocks,
+          colspan: parseInt(td.getAttribute("colspan") || "1", 10),
+          rowspan: parseInt(td.getAttribute("rowspan") || "1", 10),
+          shading: td.style.backgroundColor ? rgbToHex(td.style.backgroundColor) : null,
+          valign: td.style.verticalAlign || null,
+          borders: cellBorders(td),
+        };
+      })
     );
-    if (rows.length) blocks.push({ type: "table", rows, repeatHeader: tableEl.classList.contains("word-table-repeatheader"), noBorder: tableEl.classList.contains("word-table-noborder") || tableEl.dataset.tstyle === "none" });
+    const wpct = /%$/.test(tableEl.style.width || "") ? parseFloat(tableEl.style.width) : 100;
+    if (rows.length) sink.push({ type: "table", rows, cols, widthPct: wpct, center: tableEl.style.marginLeft === "auto" && tableEl.style.marginRight === "auto", repeatHeader: tableEl.classList.contains("word-table-repeatheader"), noBorder: tableEl.classList.contains("word-table-noborder") || tableEl.dataset.tstyle === "none" });
   };
 
-  Array.from(container.children).forEach((el) => {
-    if (el.classList?.contains("word-page-meta")) return; // marcador invisível (tema/marca d'água/cor/borda), não é conteúdo
+  const emitBlock = (el) => {
+    switch (el.tagName) {
+      case "H1": pushParagraphLike(el, "heading", { level: 1, title: el.classList.contains("word-title") }); break;
+      case "H2": pushParagraphLike(el, "heading", { level: 2 }); break;
+      case "H3": pushParagraphLike(el, "heading", { level: 3 }); break;
+      case "H4": pushParagraphLike(el, "heading", { level: 4 }); break;
+      case "H5": pushParagraphLike(el, "heading", { level: 5 }); break;
+      case "H6": pushParagraphLike(el, "heading", { level: 6 }); break;
+      case "BLOCKQUOTE": pushParagraphLike(el, "quote"); break;
+      case "UL": walkListItems(el, false); break;
+      case "OL": walkListItems(el, true); break;
+      case "TABLE": walkTable(el); break;
+      case "IMG": { const r = collectRuns(el, {})[0]; sink.push(sink === blocks && r ? { type: "image", src: r.image, w: r.w, h: r.h, alt: r.alt } : { type: "paragraph", align: "left", runs: r ? [r] : [] }); break; }
+      default: pushParagraphLike(el, "paragraph"); break;
+    }
+  };
+
+  let firstCols = 0; // colunas da 1ª seção quando o documento já começa dentro de um bloco de colunas
+  const handleTop = (el) => {
+    if (el.classList?.contains("word-columns")) { // colunas do editor: .docx = seção contínua com N colunas (e volta a 1 coluna depois)
+      const n = Math.max(1, parseInt(el.style.columnCount, 10) || 2);
+      const atStart = !blocks.some((x) => x.type !== "pagebreak" || x.section) && blocks.length === 0;
+      if (atStart && tracked) firstCols = n;
+      else if (tracked) { secIdx++; blocks.push({ type: "pagebreak", section: "continuous", props: { cols: n } }); }
+      Array.from(el.children).forEach(handleTop);
+      const nx = el.nextElementSibling;
+      if (tracked && nx && !/word-(footnotes|endnotes|header-band|footer-band)/.test(nx.className || "")) { secIdx++; blocks.push({ type: "pagebreak", section: "continuous", props: { cols: 1 } }); }
+      return;
+    }
+    if (el.classList?.contains("word-page-meta")) { // marcador invisível (tema/marca d'água/cor/borda), não é conteúdo — só os comentários saem no .docx
+      if (tracked && el.dataset?.comments) { try { JSON.parse(el.dataset.comments).forEach((c) => { if (c && c.id) comments.push({ id: c.id, text: String(c.text || "") }); }); } catch { /* comentários ilegíveis */ } }
+      return;
+    }
     if (el.classList?.contains("word-page-break")) {
       // quebra de seção: leva as propriedades de numeração da seção que começa depois dela
       if (el.classList.contains("word-section-break")) { secIdx++; blocks.push({ type: "pagebreak", section: el.dataset.section || "nextpage", props: { fmt: el.dataset.pgfmt || "", restart: el.dataset.pgrestart === "1", start: Number(el.dataset.pgstart) || 1, hide: el.dataset.pghide === "1" } }); }
@@ -274,8 +411,19 @@ function parseBlocks(html) {
         const title = a.querySelector(".t")?.textContent ?? (a.textContent || "");
         const page = a.querySelector(".p")?.textContent || "";
         const level = /word-toc-level(\d)/.exec(a.className)?.[1] || "1";
-        blocks.push({ type: "toc", align: "left", level: Number(level), page, runs: [{ text: title }] });
+        const href = a.getAttribute("href") || "";
+        blocks.push({ type: "toc", align: "left", level: Number(level), page, anchor: tracked && href.startsWith("#") ? href.slice(1) : "", runs: [{ text: title }] });
       });
+      return;
+    }
+    if (el.classList?.contains("word-endnotes") && tracked) { // o docx não tem notas de fim na biblioteca: saem como lista "Notas de Fim" no final, com os números romanos do texto
+      const roman = (n) => { let r = ""; for (const [v, t] of [[1000, "m"], [900, "cm"], [500, "d"], [400, "cd"], [100, "c"], [90, "xc"], [50, "l"], [40, "xl"], [10, "x"], [9, "ix"], [5, "v"], [4, "iv"], [1, "i"]]) while (n >= v) { r += t; n -= v; } return r; };
+      sink.push({ type: "heading", level: 2, align: "left", runs: [{ text: "Notas de Fim" }] });
+      Array.from(el.querySelectorAll(".word-endnotes-list > li")).forEach((li, i) => sink.push({ type: "paragraph", align: "left", runs: [{ text: roman(i + 1) + ". " }, ...CR(li)] }));
+      return;
+    }
+    if (el.classList?.contains("word-footnotes") && tracked) { // .docx: notas de rodapé de verdade (a referência no texto vira FootnoteReference)
+      Array.from(el.querySelectorAll(".word-footnotes-list > li")).forEach((li, i) => { footnoteDefs[li.dataset.fn || String(i + 1)] = CR(li); });
       return;
     }
     if (el.classList?.contains("word-footnotes")) {
@@ -302,30 +450,22 @@ function parseBlocks(html) {
       return;
     }
     if (el.dataset?.secband && (el.classList?.contains("word-header-band") || el.classList?.contains("word-footer-band"))) {
-      (el.classList.contains("word-header-band") ? secHeaders : secFooters)[secIdx] = { runs: collectRuns(el, {}) };
+      (el.classList.contains("word-header-band") ? secHeaders : secFooters)[secIdx] = { runs: CR(el), align: bandAlign(el) };
       return;
     }
-    if (el.classList?.contains("word-header-band-even")) { headerEven = { runs: collectRuns(el, {}) }; return; }
-    if (el.classList?.contains("word-footer-band-even")) { footerEven = { runs: collectRuns(el, {}) }; return; }
-    if (el.classList?.contains("word-header-band-first")) { headerFirst = { runs: collectRuns(el, {}) }; return; }
-    if (el.classList?.contains("word-header-band")) { header = { runs: collectRuns(el, {}) }; return; }
-    if (el.classList?.contains("word-footer-band-first")) { footerFirst = { runs: collectRuns(el, {}) }; return; }
-    if (el.classList?.contains("word-footer-band")) { footer = { runs: collectRuns(el, {}) }; return; }
-    switch (el.tagName) {
-      case "H1": pushParagraphLike(el, "heading", { level: 1 }); break;
-      case "H2": pushParagraphLike(el, "heading", { level: 2 }); break;
-      case "H3": pushParagraphLike(el, "heading", { level: 3 }); break;
-      case "BLOCKQUOTE": pushParagraphLike(el, "quote"); break;
-      case "UL": walkListItems(el, false); break;
-      case "OL": walkListItems(el, true); break;
-      case "TABLE": walkTable(el); break;
-      case "IMG": blocks.push({ type: "image", src: el.getAttribute("src") }); break;
-      default: pushParagraphLike(el, "paragraph"); break;
-    }
-  });
+    if (el.classList?.contains("word-header-band-even")) { headerEven = { runs: CR(el), align: bandAlign(el) }; return; }
+    if (el.classList?.contains("word-footer-band-even")) { footerEven = { runs: CR(el), align: bandAlign(el) }; return; }
+    if (el.classList?.contains("word-header-band-first")) { headerFirst = { runs: CR(el), align: bandAlign(el) }; return; }
+    if (el.classList?.contains("word-header-band")) { header = { runs: CR(el), align: bandAlign(el) }; return; }
+    if (el.classList?.contains("word-footer-band-first")) { footerFirst = { runs: CR(el), align: bandAlign(el) }; return; }
+    if (el.classList?.contains("word-footer-band")) { footer = { runs: CR(el), align: bandAlign(el) }; return; }
+    emitBlock(el);
+  };
+  Array.from(container.children).forEach(handleTop);
+  if (tracked) container.querySelectorAll("h1[id],h2[id],h3[id],h4[id],h5[id],h6[id],span[id]").forEach((e) => { if (e.tagName !== "SPAN" || !e.textContent) bookmarkIds.add(e.id); });
 
   if (!blocks.length) blocks.push({ type: "paragraph", runs: [] });
-  return { blocks, header, headerFirst, footer, footerFirst, headerEven, footerEven, secHeaders, secFooters };
+  return { blocks, header, headerFirst, footer, footerFirst, headerEven, footerEven, secHeaders, secFooters, footnoteDefs, comments, firstCols, bookmarkIds };
 }
 
 // ---------------------------------------------------------------------------
@@ -389,22 +529,61 @@ function docxEquation(m) {
   catch { return new TextRun({ text: m.src, italics: true }); }
 }
 
-function runsToTextRuns(runs, extra = {}) {
-  const list = (runs || []).filter((r) => r.text != null && r.text !== "");
-  if (!list.length) return [new TextRun("")];
-  return list.map((r) => r.math ? docxEquation(r.math) : r.field ? new SimpleField(r.field.code, r.text) : new TextRun({
-    text: r.text,
-    bold: r.bold || extra.bold || undefined,
-    italics: r.italic || extra.italics || undefined,
+const bmName = (id) => String(id).replace(/[^A-Za-z0-9_]/g, "_").slice(0, 40) || "_";
+let revCounter = 1;
+function textOpts(r, extra = {}) {
+  return {
+    bold: r.bold === false ? false : (r.bold || extra.bold || undefined),
+    italics: r.italic === false ? false : (r.italic || extra.italics || undefined),
     underline: (r.underline || extra.underline) ? {} : undefined,
-    strike: r.strike || undefined,
+    strike: r.strike || extra.strike || undefined,
     superScript: r.sup || undefined,
     subScript: r.sub || undefined,
     color: r.color || undefined,
     highlight: r.highlight ? HILITE_HEX_TO_DOCX[r.highlight] : undefined,
-    size: r.fontSizePt ? r.fontSizePt * 2 : undefined, // docx usa meios-pontos
+    size: r.fontSizePt ? Math.round(r.fontSizePt * 2) : undefined, // docx usa meios-pontos
     font: r.font || undefined,
-  }));
+    allCaps: r.caps || undefined,
+    smallCaps: r.smallCaps || undefined,
+  };
+}
+function imageRunOf(r) {
+  const maxW = 600; // largura útil aproximada de uma página A4 com margens normais
+  let w = r.w || (r.h ? Math.round(r.h * 1.5) : 300), h = r.h || Math.round(w * 0.66);
+  if (w > maxW) { h = Math.round(h * (maxW / w)); w = maxW; }
+  return new ImageRun({
+    data: dataUrlToBytes(r.image), type: imageTypeFromDataUrl(r.image), transformation: { width: Math.max(1, w), height: Math.max(1, h) },
+    ...(r.alt ? { altText: { name: "imagem", description: r.alt, title: r.alt } } : {}),
+  });
+}
+// cx = { cmIdx: {idComentario: n}, footnotes: {n: runs} } (só no .docx); extra = formatação herdada (ex.: cabeçalho de tabela em negrito)
+function runsToTextRuns(runs, extra = {}, cx = {}) {
+  const out = [];
+  for (const r of runs || []) {
+    if (r.commentStart !== undefined) { if (cx.cmIdx && r.commentStart in cx.cmIdx) out.push(new CommentRangeStart(cx.cmIdx[r.commentStart])); continue; }
+    if (r.commentEnd !== undefined) { if (cx.cmIdx && r.commentEnd in cx.cmIdx) { const id = cx.cmIdx[r.commentEnd]; out.push(new CommentRangeEnd(id), new TextRun({ children: [new CommentReference(id)] })); } continue; }
+    if (r.bookmark !== undefined) { out.push(new Bookmark({ id: bmName(r.bookmark), children: [new TextRun("")] })); continue; }
+    if (r.footnote !== undefined) { const id = Number(r.footnote); if (cx.footnotes && cx.footnotes[id]) out.push(new FootnoteReferenceRun(id)); continue; }
+    if (r.image) { if (/^data:image\//.test(r.image)) { try { out.push(imageRunOf(r)); } catch { /* imagem corrompida: segue */ } } continue; }
+    if (r.math) { out.push(docxEquation(r.math)); continue; }
+    if (r.field) { out.push(new SimpleField(r.field.code, r.text)); continue; }
+    if (r.text == null || r.text === "") continue;
+    const base = textOpts(r, extra);
+    const piece = [];
+    for (const part of String(r.text).split(/(\n|\t)/)) {
+      if (part === "") continue;
+      if (part === "\n") piece.push(new TextRun({ ...base, break: 1 }));
+      else if (part === "\t") piece.push(new TextRun({ ...base, children: [new Tab()] }));
+      else if (r.del) piece.push(new DeletedTextRun({ ...base, text: part, id: revCounter++, author: "Autor", date: new Date().toISOString() }));
+      else if (r.ins) piece.push(new InsertedTextRun({ ...base, text: part, id: revCounter++, author: "Autor", date: new Date().toISOString() }));
+      else piece.push(new TextRun({ ...base, text: part }));
+    }
+    // hiperlink externo de verdade (âncoras internas "#..." ficam como texto: o .docx exportado não leva os indicadores)
+    if (r.link && /^(https?:|mailto:|tel:)/i.test(r.link) && !r.del) out.push(new ExternalHyperlink({ link: r.link, children: piece }));
+    else if (r.link && r.link.startsWith("#") && cx.bookmarks && cx.bookmarks.has(r.link.slice(1)) && !r.del) out.push(new InternalHyperlink({ anchor: bmName(r.link.slice(1)), children: piece })); // link para título/marcador do próprio documento
+    else out.push(...piece);
+  }
+  return out.length ? out : [new TextRun("")];
 }
 
 function alignMap(a) {
@@ -414,24 +593,79 @@ function alignMap(a) {
   return AlignmentType.LEFT;
 }
 
-function buildDocxTable(rows, opts = {}) {
-  const colCount = Math.max(...rows.map((r) => r.reduce((sum, c) => sum + (c.colspan || 1), 0)));
-  const noBorderSide = opts.noBorder ? { style: BorderStyle.NONE, size: 0, color: "FFFFFF" } : { style: BorderStyle.SINGLE, size: 4, color: "B9BEC7" };
-  return new Table({
-    width: { size: 100, type: WidthType.PERCENTAGE },
-    borders: { top: noBorderSide, bottom: noBorderSide, left: noBorderSide, right: noBorderSide, insideHorizontal: noBorderSide, insideVertical: noBorderSide },
-    rows: rows.map((cells, ri) => new TableRow({
-      tableHeader: !!(opts.repeatHeader && ri === 0),
-      children: cells.map((c) => new TableCell({
-        width: { size: Math.round((100 / colCount) * (c.colspan || 1)), type: WidthType.PERCENTAGE },
+const HEADING_LEVELS = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3, HeadingLevel.HEADING_4, HeadingLevel.HEADING_5, HeadingLevel.HEADING_6];
+async function buildDocxTable(b, cx) {
+  const { rows } = b;
+  // posição de cada célula na grade (células mescladas na vertical ocupam colunas das linhas seguintes)
+  const occ = [];
+  let colCount = 1;
+  rows.forEach((cells, ri) => {
+    let ci = 0;
+    occ[ri] = occ[ri] || [];
+    for (const c of cells) {
+      while (occ[ri][ci]) ci++;
+      c.ci = ci;
+      for (let dr = 0; dr < (c.rowspan > 1 ? c.rowspan : 1); dr++) { occ[ri + dr] = occ[ri + dr] || []; for (let dc = 0; dc < (c.colspan || 1); dc++) occ[ri + dr][ci + dc] = true; }
+      ci += c.colspan || 1;
+    }
+    colCount = Math.max(colCount, ci);
+  });
+  const cols = b.cols && b.cols.length === colCount ? b.cols : Array(colCount).fill(100 / colCount);
+  const colSum = cols.reduce((a, n) => a + n, 0) || 100;
+  const none = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
+  const grid = b.noBorder ? none : { style: BorderStyle.SINGLE, size: 4, color: "B9BEC7" };
+  const outRows = [];
+  for (let ri = 0; ri < rows.length; ri++) {
+    const headerRow = !!(b.repeatHeader && ri === 0);
+    const cells = [];
+    for (const c of rows[ri]) {
+      const kids = [];
+      for (const cb of (c.blocks && c.blocks.length ? c.blocks : [{ type: "paragraph", runs: [] }])) kids.push(...await blockToDocx(cb, { ...cx, extra: headerRow ? { bold: true } : undefined }));
+      if (!kids.length || kids[kids.length - 1] instanceof Table) kids.push(new Paragraph(""));
+      let w = 0; for (let k = c.ci; k < c.ci + (c.colspan || 1); k++) w += cols[k] || 0;
+      cells.push(new TableCell({
+        width: { size: Math.max(1, Math.round((w / colSum) * 100)), type: WidthType.PERCENTAGE },
         columnSpan: c.colspan > 1 ? c.colspan : undefined,
+        rowSpan: c.rowspan > 1 ? c.rowspan : undefined,
         margins: { top: 80, bottom: 80, left: 100, right: 100 },
         shading: c.shading ? { fill: c.shading.replace("#", "") } : undefined,
         verticalAlign: c.valign === "top" ? VerticalAlign.TOP : c.valign === "bottom" ? VerticalAlign.BOTTOM : c.valign === "middle" ? VerticalAlign.CENTER : undefined,
-        children: [new Paragraph({ children: [new TextRun((opts.repeatHeader && ri === 0) ? { text: c.text || "", bold: true } : (c.text || "")) ] })],
-      })),
-    })),
+        ...(b.noBorder ? { borders: { top: none, bottom: none, left: none, right: none } } : c.borders ? { borders: c.borders } : {}),
+        children: kids,
+      }));
+    }
+    outRows.push(new TableRow({ tableHeader: headerRow, children: cells }));
+  }
+  return new Table({
+    width: { size: b.widthPct > 0 ? Math.min(100, b.widthPct) : 100, type: WidthType.PERCENTAGE },
+    ...(b.center ? { alignment: AlignmentType.CENTER } : {}),
+    borders: { top: grid, bottom: grid, left: grid, right: grid, insideHorizontal: grid, insideVertical: grid },
+    rows: outRows,
   });
+}
+
+// Um bloco do documento -> elementos docx (parágrafos/tabelas). Usado pelo corpo e pelo conteúdo de cada célula de tabela.
+async function blockToDocx(b, cx) {
+  const R = (runs, ex) => runsToTextRuns(runs, { ...(cx.extra || {}), ...(ex || {}) }, cx);
+  switch (b.type) {
+    case "toc": {
+      const tx = (b.level || 1) === 1 ? { bold: true } : {};
+      return [new Paragraph({
+        indent: { left: ((b.level || 1) - 1) * 360 },
+        tabStops: b.page ? [{ type: TabStopType.RIGHT, position: cx.contentWidth || 9000, leader: LeaderType.DOT }] : undefined,
+        children: (() => { const t = new TextRun({ text: b.runs[0].text, ...tx }); const lead = b.anchor && cx.bookmarks && cx.bookmarks.has(b.anchor) ? new InternalHyperlink({ anchor: bmName(b.anchor), children: [t] }) : t; return b.page ? [lead, new TextRun({ text: "\t" + b.page })] : [lead]; })(),
+      })];
+    }
+    case "heading": return [new Paragraph({ heading: b.title ? HeadingLevel.TITLE : (HEADING_LEVELS[(b.level || 1) - 1] || HeadingLevel.HEADING_3), ...paraOpts(b), children: R(b.runs) })];
+    case "quote": return [new Paragraph({ ...paraOpts(b), indent: { left: 480, ...(paraOpts(b).indent || {}) }, children: R(b.runs, { italics: true }) })];
+    case "checklist": return [new Paragraph({ children: [new TextRun(b.checked ? "☑ " : "☐ "), ...R(b.runs, b.checked ? { strike: true } : {})] })];
+    case "list": return [new Paragraph({ numbering: { reference: b.ordered ? "ordered-list" : "bullet-list", level: Math.min(b.level || 0, 2) }, ...paraOpts(b, true), children: R(b.runs) })];
+    case "table": return [await buildDocxTable(b, cx)];
+    case "image":
+      if (b.src?.startsWith("data:")) { try { return [new Paragraph({ children: [imageRunOf({ image: b.src, w: b.w, h: b.h, alt: b.alt })] })]; } catch { /* imagem corrompida */ } }
+      return [];
+    default: return [new Paragraph({ ...paraOpts(b), children: R(b.runs) })];
+  }
 }
 
 const MARGIN_TWIPS = { estreita: 720, normal: 1440, larga: 2160 };
@@ -444,21 +678,20 @@ function buildFieldParagraph(band, hideNumber = false) {
   (band?.runs || []).forEach((r) => {
     if (r.pageField && hideNumber) return; // seção sem número de página
     if (r.pageField) {
-      if (r.pageField === "simple") {
-        children.push(new TextRun({ children: [PageNumber.CURRENT] }));
-      } else if (r.pageField === "of" || r.pageField === "dashof") {
-        if (r.pageField === "dashof") children.push(new TextRun("- "));
-        children.push(new TextRun({ children: [PageNumber.CURRENT] }), new TextRun(" de "), new TextRun({ children: [PageNumber.TOTAL_PAGES] }));
-      } else if (r.pageField === "labelof") {
-        children.push(new TextRun("Página "), new TextRun({ children: [PageNumber.CURRENT] }), new TextRun(" de "), new TextRun({ children: [PageNumber.TOTAL_PAGES] }));
-      } else {
-        children.push(new TextRun("Página "), new TextRun({ children: [PageNumber.CURRENT] }));
-      }
+      const o = textOpts(r);
+      const cur = () => new TextRun({ ...o, children: [PageNumber.CURRENT] }), tot = () => new TextRun({ ...o, children: [PageNumber.TOTAL_PAGES] });
+      if (r.pageField === "simple") children.push(cur());
+      else if (r.pageField === "of" || r.pageField === "dashof") {
+        if (r.pageField === "dashof") children.push(new TextRun({ ...o, text: "- " }));
+        children.push(cur(), new TextRun({ ...o, text: " de " }), tot());
+      } else if (r.pageField === "labelof") children.push(new TextRun({ ...o, text: "Página " }), cur(), new TextRun({ ...o, text: " de " }), tot());
+      else children.push(new TextRun({ ...o, text: "Página " }), cur());
       return;
     }
-    if (r.text) children.push(new TextRun({ text: r.text, bold: r.bold || undefined, italics: r.italic || undefined }));
+    if (r.image) { children.push(...runsToTextRuns([r])); return; }
+    if (r.text) children.push(...runsToTextRuns([r]));
   });
-  return new Paragraph({ children: children.length ? children : [new TextRun("")] });
+  return new Paragraph({ alignment: alignMap(band?.align), children: children.length ? children : [new TextRun("")] });
 }
 
 // A lib docx não expõe "margens espelhadas": liga w:mirrorMargins direto no settings.xml (na posição certa do esquema).
@@ -481,69 +714,24 @@ async function addMirrorMargins(blob) {
 
 export async function downloadWordDocx(doc) {
   const processedHtml = await preprocessExportHtml(doc.content);
-  const { blocks, header, headerFirst, footer, footerFirst, headerEven, footerEven, secHeaders, secFooters } = parseBlocks(processedHtml);
+  const { blocks, header, headerFirst, footer, footerFirst, headerEven, footerEven, secHeaders, secFooters, footnoteDefs, comments, firstCols, bookmarkIds } = parseBlocks(processedHtml, { tracked: true });
   const book = readBookLayout(doc.content);
   let children = [];
   const sectionList = []; // uma por quebra de seção: { children, props, type } (a 1ª usa as propriedades do documento)
   let curProps = null, curType = null;
 
+  const cmIdx = {};
+  comments.forEach((c, i) => { cmIdx[c.id] = i; });
+  const fnIds = {};
+  Object.keys(footnoteDefs).forEach((k) => { if (Number.isFinite(Number(k))) fnIds[Number(k)] = footnoteDefs[k]; });
+  const cx = { cmIdx, bookmarks: bookmarkIds, footnotes: fnIds, contentWidth: contentWidthTwips(doc, book) };
   for (const b of blocks) {
     if (b.type === "pagebreak") {
       if (b.section) { sectionList.push({ children, props: curProps, type: curType }); children = []; curProps = b.props; curType = b.section; }
       else children.push(new Paragraph({ children: [new PageBreak()] }));
       continue;
     }
-    if (b.type === "toc") {
-      const tx = (b.level || 1) === 1 ? { bold: true } : {};
-      children.push(new Paragraph({
-        indent: { left: ((b.level || 1) - 1) * 360 },
-        tabStops: b.page ? [{ type: TabStopType.RIGHT, position: contentWidthTwips(doc, book), leader: LeaderType.DOT }] : undefined,
-        children: b.page ? [new TextRun({ text: b.runs[0].text, ...tx }), new TextRun({ text: "\t" + b.page })] : [new TextRun({ text: b.runs[0].text, ...tx })],
-      }));
-      continue;
-    }
-    if (b.type === "heading") {
-      children.push(new Paragraph({
-        heading: b.level === 1 ? HeadingLevel.HEADING_1 : b.level === 2 ? HeadingLevel.HEADING_2 : HeadingLevel.HEADING_3,
-        alignment: alignMap(b.align),
-        children: runsToTextRuns(b.runs),
-      }));
-      continue;
-    }
-    if (b.type === "quote") {
-      children.push(new Paragraph({ alignment: alignMap(b.align), indent: { left: 480 }, children: runsToTextRuns(b.runs, { italics: true }) }));
-      continue;
-    }
-    if (b.type === "checklist") {
-      children.push(new Paragraph({ children: [new TextRun(b.checked ? "☑ " : "☐ "), ...runsToTextRuns(b.runs, b.checked ? { strike: true } : {})] }));
-      continue;
-    }
-    if (b.type === "list") {
-      children.push(new Paragraph({ numbering: { reference: b.ordered ? "ordered-list" : "bullet-list", level: b.level || 0 }, children: runsToTextRuns(b.runs) }));
-      continue;
-    }
-    if (b.type === "table") { children.push(buildDocxTable(b.rows, { repeatHeader: b.repeatHeader, noBorder: b.noBorder })); continue; }
-    if (b.type === "image" && b.src?.startsWith("data:")) {
-      try {
-        const img = await new Promise((resolve, reject) => {
-          const el = new Image();
-          el.onload = () => resolve(el);
-          el.onerror = reject;
-          el.src = b.src;
-        });
-        const maxW = 500;
-        const ratio = Math.min(maxW / img.width, 1);
-        children.push(new Paragraph({
-          children: [new ImageRun({
-            data: dataUrlToBytes(b.src),
-            type: imageTypeFromDataUrl(b.src),
-            transformation: { width: Math.round(img.width * ratio), height: Math.round(img.height * ratio) },
-          })],
-        }));
-      } catch { /* imagem corrompida — ignora e segue o documento */ }
-      continue;
-    }
-    children.push(new Paragraph({ alignment: alignMap(b.align), ...(b.firstLine ? { indent: { firstLine: b.firstLine } } : {}), children: runsToTextRuns(b.runs) }));
+    children.push(...await blockToDocx(b, cx));
   }
 
   const marginTwips = MARGIN_TWIPS[doc.margins] || MARGIN_TWIPS.normal;
@@ -574,9 +762,11 @@ export async function downloadWordDocx(doc) {
   const typeOf = (t) => (t === "continuous" ? SectionType.CONTINUOUS : t === "oddpage" ? SectionType.ODD_PAGE : t === "evenpage" ? SectionType.EVEN_PAGE : SectionType.NEXT_PAGE);
   let curFmt = book.pgfmt || "decimal";
   let effH = null, effF = null; // cabeçalho/rodapé próprio vigente (cada seção herda o da anterior até definir o seu)
+  let curCols = firstCols || 1;
   const docSections = sectionList.map((sec, i) => {
     if (i > 0) { if (secHeaders[i]) effH = secHeaders[i]; if (secFooters[i]) effF = secFooters[i]; }
     const p = sec.props;
+    if (p && p.cols !== undefined) curCols = p.cols;
     if (p && p.fmt) curFmt = p.fmt;
     const hide = i === 0 ? book.pghide : !!p?.hide;
     const startNum = i === 0 ? book.pgstart : (p?.restart ? p.start : null);
@@ -590,6 +780,7 @@ export async function downloadWordDocx(doc) {
           ...((i > 0 || book.pgfmt || book.pgstart) ? { pageNumbers: { ...(startNum ? { start: startNum } : {}), formatType: fmtOf(curFmt) } } : {}),
         },
         titlePage: i === 0 && hasFirstPage,
+        ...(curCols > 1 ? { column: { count: curCols, space: 708 } } : {}),
       },
       headers: bands.headers,
       footers: bands.footers,
@@ -598,6 +789,8 @@ export async function downloadWordDocx(doc) {
   });
 
   const document = new Document({
+    ...(comments.length ? { comments: { children: comments.map((c, i) => ({ id: i, author: "Líbano", date: new Date(), children: [new Paragraph({ children: [new TextRun(c.text)] })] })) } } : {}),
+    ...(Object.keys(fnIds).length ? { footnotes: Object.fromEntries(Object.entries(fnIds).map(([k, runs]) => [k, { children: [new Paragraph({ children: runsToTextRuns(runs, {}, {}) })] }])) } : {}),
     ...(hasEvenOdd ? { evenAndOddHeaderAndFooters: true } : {}),
     numbering: {
       config: [
