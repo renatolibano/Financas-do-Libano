@@ -49,6 +49,7 @@ export const PAGE_TO_SLUG = {
   "Teste de PC": "teste-de-pc",
   "Músicas": "musicas",
   "Gráfico": "grafico",
+  "Conquistas": "conquistas",
 };
 
 const SLUG_TO_PAGE = Object.fromEntries(

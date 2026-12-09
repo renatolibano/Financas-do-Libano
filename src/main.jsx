@@ -63,8 +63,9 @@ import { runNoteAi } from "./lib/noteAi";
 import { AudiobookHost } from "./Audiobooks";
 import { MusicHost } from "./Music";
 import StravaRuns from "./Strava";
+import Achievements from "./Achievements";
 import { hasPendingStravaCallback } from "./lib/strava";
-import { Footprints, Music2, TabletSmartphone } from "lucide-react";
+import { Footprints, Music2, TabletSmartphone, Medal } from "lucide-react";
 import { useAudioStats, imageToCoverThumb } from "./lib/audiobooks";
 import NoteSelectionMenu from "./NoteSelectionMenu";
 import { recipeToText, downloadRecipePdf, downloadRecipeFile, parseRecipeImport } from "./lib/recipeExport";
@@ -293,7 +294,7 @@ const initialCardPurchases = [
 const HOME_PAGE_OPTIONS = [
   { group: "Finanças", pages: ["Visão Geral","Movimentações","Pagamentos Fixos","Dívidas","Cartões","Orçamento","Metas","Recorrentes",{key:"Lista de Compras", label:"Lista de compras"}] },
   { group: "Lembretes", pages: [{key:"Lembretes Comuns", label:"Lembretes comuns"},"Aniversários"] },
-  { group: "Geral", pages: ["Calendário","Notas","Cozinha","Gráfico"] },
+  { group: "Geral", pages: ["Calendário","Notas","Cozinha","Gráfico","Conquistas"] },
   { group: "Livros", pages: [{key:"Biblioteca", label:"Dashboard da biblioteca"},{key:"Livros Lendo", label:"Lendo agora"},{key:"Livros Lidos", label:"Livros que já li"},{key:"Livros Para Ler", label:"Livros que quero ler"}] },
   { group: "Audiolivros", pages: [{key:"Audiolivros", label:"Dashboard dos audiolivros"},{key:"Audiolivros Ouvindo", label:"Ouvindo agora"},{key:"Audiolivros Ouvidos", label:"Audiolivros que já ouvi"},{key:"Audiolivros Quero Ouvir", label:"Audiolivros que quero ouvir"}] },
   { group: "Área de Estudos", pages: [{key:"Metas de Estudo", label:"Metas"},"Flashcards","Nivelamento","Leitor de PDF","Word"] },
@@ -832,6 +833,8 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
   const mediaItems = useEntity("media_items", [], session, "asc", {orderable:true, enabled: filmesVisitado});
   const gameGroups = useEntity("game_groups", [], session, "asc", {orderable:true, enabled: jogosVisitado});
   const gameItems = useEntity("game_items", [], session, "asc", {orderable:true, enabled: jogosVisitado});
+  // Conquistas: medalhas (bronze/prata/ouro) com história e fotos de cada conquista. Só busca na nuvem depois de abrir a aba.
+  const achievements = useEntity("achievements", [], session, "asc", {enabled: visitedPages.has("Conquistas")});
   // Não dá pra adiar por página como Treino/Filmes/Jogos: o sino de
   // notificações lê calendarEvents.data em qualquer aba (ver useMemo de
   // notifItems mais abaixo), então gatear por "Calendário visitado"
@@ -1229,6 +1232,7 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
         lista_de_compras: shoppingItems.data,
         filmes_e_series: { pastas: mediaGroups.data, itens: mediaItems.data },
         jogos: { pastas: gameGroups.data, itens: gameItems.data },
+        conquistas: achievements.data,
         preferencias_do_app: { tema: theme, notificacoes: notifSettings, modo_economia_de_dados: egressSaver, ocultar_valores: hideValues },
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
@@ -1337,6 +1341,7 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
     ]},
     { type:"single", key:"Cozinha", icon:ChefHat },
     { type:"single", key:"Gráfico", icon:PieChart },
+    { type:"single", key:"Conquistas", icon:Medal },
   ];
   const hiddenNavSet = new Set(Array.isArray(hiddenNav) ? hiddenNav : []);
   const toggleNavHidden = (key) => setHiddenNav(h => {
@@ -1464,6 +1469,7 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
       {page==="Baixador" && <Downloader/>}
       {page==="Cozinha" && <Kitchen entity={recipes} foldersEntity={recipeFolders} shoppingEntity={shoppingItems} session={session}/>}
       {page==="Gráfico" && <ActivityChartPage itemsEntity={activityItems} logsEntity={activityLogs} todosEntity={activityTodos} session={session}/>}
+      {page==="Conquistas" && <Achievements entity={achievements} session={session}/>}
 
       <ToastHost/>
 
