@@ -85,6 +85,7 @@ function parsePPr(pPr) {
   const shd = child(pPr, "w:shd"); const fill = shd?.getAttribute("w:fill"); if (fill && /^[0-9a-f]{6}$/i.test(fill)) o.shd = fill.toLowerCase();
   const bd = child(pPr, "w:pBdr");
   if (bd) o.bdr = ["top", "left", "bottom", "right"].map((s) => [s, borderCss(child(bd, "w:" + s))]).filter((x) => x[1]);
+  if (child(pPr, "w:contextualSpacing")) o.ctx = isOn(child(pPr, "w:contextualSpacing"));
   if (child(pPr, "w:pageBreakBefore")) o.pbb = isOn(child(pPr, "w:pageBreakBefore"));
   const np = child(pPr, "w:numPr");
   if (np) { o.numId = wv(child(np, "w:numId")); const il = wv(child(np, "w:ilvl")); if (il !== undefined && il !== null) o.ilvl = parseInt(il, 10) || 0; }
@@ -378,7 +379,7 @@ export async function docxToHtmlRich(buf) {
   const makeListState = () => ({ stack: [] });
   const closeLists = (ls, n, out) => { while (ls.stack.length > n) { const t = ls.stack.pop(); out.push(`</li></${t.tag}>`); } };
 
-  const paragraph = (ctx, p, out, ls, tblStyleId, textW) => {
+  const paragraph = (ctx, p, out, ls, tblStyleId, textW, nbr) => {
     const pPr = child(p, "w:pPr");
     const sid = wv(child(pPr, "w:pStyle")) || defaultPStyle;
     const sname = styleName(sid);
@@ -404,6 +405,8 @@ export async function docxToHtmlRich(buf) {
     const isList = !!baseP.numId && baseP.numId !== "0" && !level;
     if (!isList) closeLists(ls, 0, out);
     if (baseP.pbb) out.push(PB_HTML);
+    // espaçamento contextual: entre parágrafos do mesmo estilo (ex.: itens de lista) o espaço antes/depois não vale
+    if (baseP.ctx && nbr) { baseP.before = nbr.prev === sid ? 0 : baseP.before; baseP.after = nbr.next === sid ? 0 : baseP.after; }
     const bodyStyle = blockStyle(baseP, isList);
     const fontStyle = baseFontCss(baseR, !!level || isTitle);
     const tabCss = inl.hasTab ? ";white-space:pre-wrap;tab-size:1.27cm" : "";
@@ -523,9 +526,12 @@ export async function docxToHtmlRich(buf) {
   };
 
   const convertBlocks = (ctx, parent, out, ls, tblStyleId, textW) => {
-    for (const el of kids(parent)) {
+    const sibs = kids(parent);
+    const styleOf = (e) => (e && e.nodeName === "w:p" ? wv(child(child(e, "w:pPr"), "w:pStyle")) || defaultPStyle : null);
+    for (let si = 0; si < sibs.length; si++) {
+      const el = sibs[si];
       const n = el.nodeName;
-      if (n === "w:p") paragraph(ctx, el, out, ls, tblStyleId, textW);
+      if (n === "w:p") paragraph(ctx, el, out, ls, tblStyleId, textW, { prev: styleOf(sibs[si - 1]), next: styleOf(sibs[si + 1]) });
       else if (n === "w:tbl") { closeLists(ls, 0, out); table(ctx, el, out, textW); }
       else if (n === "w:sdt") { const c = child(el, "w:sdtContent"); if (c) convertBlocks(ctx, c, out, ls, tblStyleId, textW); }
       else if (n === "w:customXml" || n === "w:ins" || n === "w:moveTo") convertBlocks(ctx, el, out, ls, tblStyleId, textW);
@@ -625,7 +631,7 @@ export async function docxToHtmlRich(buf) {
   const footerHtml = bands.filter((b) => !b.header).map((b) => b.html).join("");
 
   // ---- página ----
-  const cmOf = (tw) => Math.round((tw / 567) * 100) / 100; // 1 cm = 567 twips
+  const cmOf = (tw) => Math.round((tw / 567) * 1000) / 1000; // 1 cm = 567 twips
   const wcm = cmOf(Math.min(first.w, first.h)), hcm = cmOf(Math.max(first.w, first.h));
   let pageKey = "a4", best = 1e9;
   for (const [k, v] of Object.entries(PAGE_SIZES)) { const d = Math.abs(v.cm[0] - wcm) + Math.abs(v.cm[1] - hcm); if (d < best) { best = d; pageKey = k; } }

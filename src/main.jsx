@@ -23939,7 +23939,7 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
           const first = Math.max(0, rt[0] - tops[i]);
           const lines = rt.map((t, j) => Math.max(0, (j + 1 < rt.length ? rt[j + 1] : tops[i] + b.height) - t));
           lines[0] += first;
-          b.lines = lines; b.keepTogether = false;
+          b.lines = lines; b.keepTogether = false; b.widowControl = false; // o Word divide tabelas em qualquer linha (sem regra de viúva/órfã)
           b.table = { rows, first };
         }
         blocks.push(b);

@@ -1716,3 +1716,47 @@ do $$ declare t text; begin foreach t in array array['bank_events','bank_sync_st
  execute format('create policy "delete_own_%1$s" on %1$s for delete using(auth.uid()=user_id)',t);
 end loop; end $$;
 
+-- Atualização: aba Conquistas (medalhas bronze/prata/ouro, com história e fotos).
+-- "photos" guarda uma lista [{id, url, caption}]; as imagens ficam no bucket público
+-- "achievement_images" (mesmo padrão dos outros buckets de imagem do app).
+create table if not exists achievements (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  title text not null,
+  description text,
+  tier text not null default 'bronze' check (tier in ('bronze','prata','ouro')),
+  achieved_on date,
+  mood text,
+  photos jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now()
+);
+alter table achievements enable row level security;
+
+do $$ declare t text; begin foreach t in array array['achievements'] loop
+ execute format('drop policy if exists "select_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "insert_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "update_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "delete_own_%1$s" on %1$s',t);
+ execute format('create policy "select_own_%1$s" on %1$s for select using(auth.uid()=user_id)',t);
+ execute format('create policy "insert_own_%1$s" on %1$s for insert with check(auth.uid()=user_id)',t);
+ execute format('create policy "update_own_%1$s" on %1$s for update using(auth.uid()=user_id)',t);
+ execute format('create policy "delete_own_%1$s" on %1$s for delete using(auth.uid()=user_id)',t);
+end loop; end $$;
+
+insert into storage.buckets (id, name, public)
+values ('achievement_images', 'achievement_images', true)
+on conflict (id) do nothing;
+
+drop policy if exists "select_public_achievement_images" on storage.objects;
+drop policy if exists "insert_own_achievement_images" on storage.objects;
+drop policy if exists "update_own_achievement_images" on storage.objects;
+drop policy if exists "delete_own_achievement_images" on storage.objects;
+
+create policy "select_public_achievement_images" on storage.objects for select
+  using (bucket_id = 'achievement_images');
+create policy "insert_own_achievement_images" on storage.objects for insert
+  with check (bucket_id = 'achievement_images' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "update_own_achievement_images" on storage.objects for update
+  using (bucket_id = 'achievement_images' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "delete_own_achievement_images" on storage.objects for delete
+  using (bucket_id = 'achievement_images' and (storage.foldername(name))[1] = auth.uid()::text);

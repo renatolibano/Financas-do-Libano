@@ -3507,3 +3507,146 @@ body:has(.mobileTabBarPanel.open):has(.abMini:not(.muMini)) .muMini{bottom:206px
 .wordSaveState.error{color:#e5484d;font-weight:700;cursor:pointer;opacity:1}
 .wordRecoverBar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 14px;background:#fff4d6;color:#4a3b00;border-bottom:1px solid #e8c766;font-size:13px}
 .wordRecoverBar button{border:1px solid #c9a227;background:#fff;color:#4a3b00;border-radius:6px;padding:3px 10px;cursor:pointer;font-weight:600}
+
+/* ---------- Conquistas ---------- */
+.cqHeadIcon{background:linear-gradient(135deg,#ffe28a,#f0a91c);color:#6b4300}
+.cqMedal{display:block;overflow:visible;filter:drop-shadow(0 4px 8px rgba(0,0,0,.35))}
+.cqMedalShine{opacity:0}
+.cqMedal--animated .cqMedalShine,.cqCard:hover .cqMedalShine,.cqTierOpt:hover .cqMedalShine{opacity:1;animation:cqShineSweep 3.6s ease-in-out infinite}
+.cqCard:hover .cqMedalShine,.cqTierOpt:hover .cqMedalShine{animation-duration:1.3s}
+.cqMedal--animated.cqMedal--ouro{animation:cqGlow 3.2s ease-in-out infinite}
+@keyframes cqShineSweep{0%{transform:translateX(0) skewX(-18deg)}55%,100%{transform:translateX(160px) skewX(-18deg)}}
+@keyframes cqGlow{
+  0%,100%{filter:drop-shadow(0 4px 8px rgba(0,0,0,.35)) drop-shadow(0 0 4px rgba(255,200,60,.35))}
+  50%{filter:drop-shadow(0 4px 8px rgba(0,0,0,.35)) drop-shadow(0 0 16px rgba(255,200,60,.85))}
+}
+
+.cqStats{display:grid;grid-template-columns:auto minmax(0,1fr);gap:18px;align-items:center;padding:16px 18px;margin-bottom:16px;border:1px solid var(--border);border-radius:18px;background:var(--bg-surface-2)}
+.cqMedalCounts{display:flex;gap:18px}
+.cqMedalCount{display:grid;justify-items:center;gap:1px}
+.cqMedalCount b{font-size:20px;line-height:1.1}
+.cqMedalCount small{color:var(--text-2);font-size:11px}
+.cqLevel{display:grid;gap:7px;min-width:0}
+.cqLevelTop{display:flex;align-items:center;gap:7px;color:var(--accent)}
+.cqLevelTop b{color:var(--text-1);font-size:15px}
+.cqLevelTop small{margin-left:auto;color:var(--text-2);font-size:12px}
+.cqLevelHint{color:var(--text-3);font-size:11.5px}
+@media (max-width:640px){.cqStats{grid-template-columns:1fr}.cqMedalCounts{justify-content:space-around}}
+
+.cqMemoryBanner{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:12px 14px;margin-bottom:16px;border-radius:14px;border:1px solid rgba(240,180,40,.4);background:linear-gradient(90deg,rgba(255,196,50,.16),transparent);color:var(--text-1);font-size:13px}
+.cqMemoryBanner span{flex:1;min-width:0}
+.cqMemoryBanner svg:first-child{color:#f0b429;flex-shrink:0}
+
+.cqToolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:18px}
+.cqSearch{flex:1 1 220px;display:flex;align-items:center;gap:8px;padding:0 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-surface-3);color:var(--text-2)}
+.cqSearch input{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--text-1);padding:10px 0}
+.cqChips{display:flex;gap:6px;flex-wrap:wrap}
+.cqChips button{display:flex;align-items:center;gap:5px;padding:8px 12px;border-radius:999px;border:1px solid var(--border);font-size:12px;color:var(--text-2)}
+.cqChips button small{opacity:.7}
+.cqChips button.on{background:var(--accent-soft-bg);border-color:var(--accent);color:var(--text-1)}
+.cqSort{background:var(--bg-surface-3);border:1px solid var(--border);color:var(--text-1);padding:9px 10px;border-radius:10px;font-size:12px}
+
+.cqGroup{margin-bottom:22px}
+.cqYear{margin:0 0 12px;font-size:13px;letter-spacing:.06em;color:var(--text-2);display:flex;align-items:center;gap:10px}
+.cqYear::after{content:"";flex:1;height:1px;background:var(--border-soft)}
+.cqGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+
+.cqCard{position:relative;display:flex;flex-direction:column;align-items:center;gap:5px;padding:18px 12px 14px;border-radius:18px;border:1px solid var(--border);background:linear-gradient(180deg,var(--cq-tint,transparent) 0%,transparent 62%),var(--bg-surface-2);text-align:center;color:var(--text-1);transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease}
+.cqCard:hover{transform:translateY(-4px);box-shadow:0 12px 28px rgba(0,0,0,.3)}
+.cqCard--ouro{--cq-tint:rgba(255,196,50,.22);border-color:rgba(240,180,40,.45)}
+.cqCard--prata{--cq-tint:rgba(170,190,215,.20);border-color:rgba(170,190,215,.4)}
+.cqCard--bronze{--cq-tint:rgba(205,127,61,.20);border-color:rgba(205,127,61,.4)}
+.cqCardMedal{margin-bottom:4px}
+.cqCardTitle{font-size:13.5px;line-height:1.3;max-width:100%;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.cqCardDate{color:var(--text-2);font-size:11.5px}
+.cqCardBadges{display:flex;gap:8px;align-items:center;color:var(--text-2);font-size:11.5px}
+.cqCardBadges span{display:flex;align-items:center;gap:3px}
+
+.cqEmpty{display:grid;justify-items:center;gap:10px;text-align:center;padding:36px 16px;border:1px dashed var(--border);border-radius:20px;background:var(--bg-surface-2)}
+.cqEmptyMedals{display:flex;align-items:flex-end;gap:6px;margin-bottom:6px}
+.cqEmpty h3{margin:6px 0 0;font-size:18px}
+.cqEmpty p{margin:0;max-width:440px;color:var(--text-2);font-size:13.5px;line-height:1.55}
+
+/* formulário */
+.modal .cqField{display:grid;gap:6px;font-size:12px;color:var(--text-2)}
+.cqTierPick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.cqTierOpt{display:grid;justify-items:center;gap:2px;padding:10px 6px;border-radius:14px;border:2px solid var(--border);background:var(--bg-surface-3);color:var(--text-1);text-align:center;transition:border-color .15s,transform .15s,background .15s}
+.cqTierOpt b{font-size:13px;margin-top:2px}
+.cqTierOpt small{color:var(--text-2);font-size:10.5px;line-height:1.25}
+.cqTierOpt:hover{transform:translateY(-2px)}
+.cqTierOpt--ouro.on{border-color:#f0b429;background:rgba(255,196,50,.14)}
+.cqTierOpt--prata.on{border-color:#aebccd;background:rgba(170,190,215,.16)}
+.cqTierOpt--bronze.on{border-color:#cd7f3d;background:rgba(205,127,61,.16)}
+.cqMoodPick{display:flex;flex-wrap:wrap;gap:6px}
+.cqMoodPick button{width:40px;height:40px;border-radius:12px;border:1px solid var(--border);background:var(--bg-surface-3);font-size:20px;line-height:1}
+.cqMoodPick button.on{border-color:var(--accent);background:var(--accent-soft-bg)}
+
+/* página da conquista */
+.cqDetailBar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.cqDetailBar .ghost{display:flex;align-items:center;gap:6px}
+.cqHero{position:relative;display:flex;align-items:center;gap:24px;padding:26px 28px;margin-bottom:18px;border-radius:22px;border:1px solid var(--border);background:radial-gradient(90% 140% at 12% 50%,var(--cq-tint,transparent),transparent 70%),var(--bg-surface-2);overflow:hidden}
+.cqHero--ouro{--cq-tint:rgba(255,196,50,.28);border-color:rgba(240,180,40,.5)}
+.cqHero--prata{--cq-tint:rgba(170,190,215,.26);border-color:rgba(170,190,215,.45)}
+.cqHero--bronze{--cq-tint:rgba(205,127,61,.26);border-color:rgba(205,127,61,.45)}
+.cqHeroMedal{flex-shrink:0}
+.cqHeroText{min-width:0;display:grid;gap:8px}
+.cqHeroText h2{margin:0;font-size:26px;line-height:1.2;overflow-wrap:anywhere}
+.cqTierTag{justify-self:start;padding:4px 11px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+.cqTierTag--ouro{background:rgba(255,196,50,.2);color:#f6c445}
+.cqTierTag--prata{background:rgba(170,190,215,.2);color:#c3cfdd}
+.cqTierTag--bronze{background:rgba(205,127,61,.2);color:#e29a60}
+.cqHeroDate{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0;color:var(--text-2);font-size:13px}
+.cqHeroDate em{font-style:normal;color:var(--text-3)}
+.cqHeroMood{font-size:20px;margin-left:4px}
+@media (max-width:640px){.cqHero{flex-direction:column;text-align:center;padding:22px 16px}.cqHeroText{justify-items:center}.cqHeroText h2{font-size:21px}}
+
+.cqStory,.cqMemories{margin-bottom:22px}
+.cqStory h3,.cqMemories h3{margin:0 0 10px;font-size:15px;display:flex;align-items:center;gap:8px}
+.cqStoryText{margin:0;padding:16px 18px;border-radius:16px;border:1px solid var(--border);background:var(--bg-surface-2);line-height:1.7;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.cqStoryEmpty{margin:0;color:var(--text-2);font-size:13px}
+.cqLink{color:var(--accent);text-decoration:underline;font-size:inherit}
+.cqMemoriesHead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+.cqMemoriesHead h3{margin:0}
+.cqMemoriesHead .add{display:flex;align-items:center;gap:6px}
+.cqCount{padding:2px 8px;border-radius:999px;background:var(--accent-soft-bg);color:var(--accent);font-size:11px}
+.cqDrop{width:100%;display:grid;justify-items:center;gap:6px;padding:30px 16px;border:2px dashed var(--border);border-radius:18px;color:var(--text-2);background:var(--bg-surface-2);transition:border-color .15s,color .15s}
+.cqDrop:hover{border-color:var(--accent);color:var(--text-1)}
+.cqDrop b{color:var(--text-1);font-size:14px}
+.cqDrop small{font-size:12px}
+.cqPhotoGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+.cqPhotoCard{position:relative;display:grid;gap:8px;padding:8px;border-radius:16px;border:1px solid var(--border);background:var(--bg-surface-2)}
+.cqPhotoThumb{display:block;width:100%;aspect-ratio:4/3;border-radius:11px;overflow:hidden;background:var(--bg-surface-3);padding:0}
+.cqPhotoThumb img,.cqPhotoThumb .cqPhotoPlaceholder{width:100%;height:100%;object-fit:cover;display:block;transition:transform .25s ease}
+.cqPhotoThumb:hover img{transform:scale(1.04)}
+.cqPhotoPlaceholder{display:grid;place-items:center;color:var(--text-3);background:var(--bg-surface-3)}
+.cqPhotoDel{position:absolute;top:14px;right:14px;width:30px;height:30px;border-radius:999px;display:grid;place-items:center;background:rgba(0,0,0,.55);color:#fff;opacity:0;transition:opacity .15s}
+.cqPhotoCard:hover .cqPhotoDel,.cqPhotoDel:focus-visible{opacity:1}
+@media (hover:none){.cqPhotoDel{opacity:1}}
+.cqCaption{width:100%;resize:none;background:transparent;border:1px solid transparent;border-radius:8px;padding:6px 8px;color:var(--text-1);font:inherit;font-size:12.5px;line-height:1.45;outline:none}
+.cqCaption::placeholder{color:var(--text-3)}
+.cqCaption:hover{border-color:var(--border-soft)}
+.cqCaption:focus{border-color:var(--accent);background:var(--bg-surface-3)}
+
+/* tela cheia */
+.cqLightbox{position:fixed;inset:0;z-index:3000;background:rgba(0,0,0,.94);display:grid;place-items:center;padding:56px 16px 24px;cursor:zoom-out}
+.cqLightbox figure{margin:0;display:grid;justify-items:center;gap:10px;max-width:min(94vw,1100px);cursor:default}
+.cqLightbox img{max-width:100%;max-height:74vh;object-fit:contain;border-radius:12px}
+.cqLightbox figcaption{color:#fff;font-size:14px;line-height:1.5;text-align:center;max-width:640px;white-space:pre-wrap;overflow-wrap:anywhere}
+.cqLightbox figure small{color:#ffffff99;font-size:12px}
+.cqLightboxClose{position:absolute;top:calc(env(safe-area-inset-top,0px) + 12px);right:12px;width:40px;height:40px;border-radius:999px;background:#ffffff22;color:#fff;display:grid;place-items:center}
+.cqLightboxNav{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:999px;background:#ffffff22;color:#fff;display:grid;place-items:center}
+.cqLightboxNav.left{left:12px}
+.cqLightboxNav.right{right:12px}
+
+/* confete */
+.cqConfetti{position:fixed;inset:0;z-index:3100;pointer-events:none;overflow:hidden}
+.cqConfetti i{position:absolute;top:-24px;border-radius:2px;opacity:0;animation-name:cqFall;animation-timing-function:cubic-bezier(.3,.6,.5,1);animation-fill-mode:forwards}
+@keyframes cqFall{
+  0%{opacity:1;transform:translate(0,0) rotate(0)}
+  100%{opacity:0;transform:translate(var(--drift),105vh) rotate(var(--rot))}
+}
+@media (prefers-reduced-motion:reduce){
+  .cqMedal--animated .cqMedalShine,.cqCard:hover .cqMedalShine,.cqTierOpt:hover .cqMedalShine,.cqMedal--animated.cqMedal--ouro{animation:none}
+  .cqCard,.cqCard:hover,.cqTierOpt:hover{transform:none}
+  .cqConfetti{display:none}
+}
