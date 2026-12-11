@@ -65,7 +65,7 @@ import { MusicHost } from "./Music";
 import StravaRuns from "./Strava";
 import Achievements from "./Achievements";
 import { hasPendingStravaCallback } from "./lib/strava";
-import { Footprints, Music2, TabletSmartphone, Medal } from "lucide-react";
+import { Footprints, Music2, TabletSmartphone, Medal, Home } from "lucide-react";
 import { useAudioStats, imageToCoverThumb } from "./lib/audiobooks";
 import NoteSelectionMenu from "./NoteSelectionMenu";
 import { recipeToText, downloadRecipePdf, downloadRecipeFile, parseRecipeImport } from "./lib/recipeExport";
@@ -12417,6 +12417,11 @@ function WorkoutShelf({ itemsEntity, completionsEntity, notesEntity, foldersEnti
 
   const todayDow = new Date().getDay();
   const [selectedDay, setSelectedDay] = useState(todayDow);
+  // Plano ativo: "academia" (padrão, inclui tudo que já existia) ou "casa". Cada plano tem seus próprios treinos e observações por dia.
+  const [planRaw, setPlan] = usePersistentState("libano-workout-plan", "academia");
+  const plan = planRaw === "casa" ? "casa" : "academia";
+  const planOf = (r) => (r.plan === "casa" ? "casa" : "academia");
+  const planField = plan === "casa" ? { plan } : {}; // "academia" é o padrão do banco: não precisa gravar
   const [itemModal, setItemModal] = useState(null); // null | "new" | item sendo editado
   const [openMenuId, setOpenMenuId] = useState(null);
   // Player "Iniciar treino": o progresso (séries concluídas) fica só neste aparelho, por data + dia do plano.
@@ -12501,7 +12506,7 @@ function WorkoutShelf({ itemsEntity, completionsEntity, notesEntity, foldersEnti
     return n;
   }, [completedDates, doneToday, todayStr]);
 
-  const dayItems = (d) => items.filter(it => it.day_of_week === d).sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+  const dayItems = (d) => items.filter(it => it.day_of_week === d && planOf(it) === plan).sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
   const todaysItems = dayItems(todayDow);
   const selectedItems = dayItems(selectedDay);
 
@@ -12522,7 +12527,7 @@ function WorkoutShelf({ itemsEntity, completionsEntity, notesEntity, foldersEnti
     }
   };
 
-  const sessionKey = `${todayStr}:${selectedDay}`;
+  const sessionKey = `${todayStr}:${selectedDay}${plan === "casa" ? ":casa" : ""}`;
   const progress = (sessions && sessions[sessionKey]) || {};
   const setProgress = (updater) => setSessions(all => {
     const next = {};
@@ -12532,21 +12537,21 @@ function WorkoutShelf({ itemsEntity, completionsEntity, notesEntity, foldersEnti
     return next;
   });
 
-  const noteRowOf = (d) => dayNotes.find(n => n.day_of_week === d);
+  const noteRowOf = (d) => dayNotes.find(n => n.day_of_week === d && planOf(n) === plan);
   const notesOf = (d) => noteRowOf(d)?.text || "";
   const saveDayNotes = async (d, text) => {
     const row = noteRowOf(d);
     const clean = String(text || "").trim();
     if (!clean) { if (row) removeDayNote(row.id); return; }
     if (row) updateDayNote(row.id, { text: clean });
-    else await addDayNote({ id: crypto.randomUUID(), day_of_week: d, text: clean });
+    else await addDayNote({ id: crypto.randomUUID(), day_of_week: d, ...planField, text: clean });
   };
 
   const importWorkout = async ({ groups }) => {
     const notesByDay = {};
     let total = 0;
     for (const g of groups) {
-      for (const ex of g.exercises) { await addItem({ id: crypto.randomUUID(), day_of_week: g.day, ...ex }); total += 1; }
+      for (const ex of g.exercises) { await addItem({ id: crypto.randomUUID(), day_of_week: g.day, ...planField, ...ex }); total += 1; }
       if (g.notes.trim()) notesByDay[g.day] = (notesByDay[g.day] ? notesByDay[g.day] + "\n\n" : "") + g.notes.trim();
     }
     for (const d of Object.keys(notesByDay)) {
@@ -12634,7 +12639,7 @@ function WorkoutShelf({ itemsEntity, completionsEntity, notesEntity, foldersEnti
       onCancel={() => setItemModal(null)}
       onSave={(payload) => {
         const { id: payloadId, ...rest } = payload;
-        if (itemModal === "new") addItem({ id: payloadId || crypto.randomUUID(), ...rest });
+        if (itemModal === "new") addItem({ id: payloadId || crypto.randomUUID(), ...planField, ...rest });
         else { recordLoad(itemModal, rest); updateItem(itemModal.id, rest); }
         setItemModal(null);
       }}
@@ -12707,6 +12712,11 @@ function WorkoutShelf({ itemsEntity, completionsEntity, notesEntity, foldersEnti
         )}
       </div>
 
+      <div className="workoutPlanSwitch" role="group" aria-label="Plano de treino">
+        <button type="button" className={plan === "academia" ? "active" : ""} aria-pressed={plan === "academia"} onClick={() => setPlan("academia")}><Dumbbell size={15}/> Academia</button>
+        <button type="button" className={plan === "casa" ? "active" : ""} aria-pressed={plan === "casa"} onClick={() => setPlan("casa")}><Home size={15}/> Em casa</button>
+      </div>
+
       <div className="workoutWeekTabs">
         {WEEKDAY_LABELS.map((label, d) => (
           <button key={d} type="button" className={"workoutDayTab "+(selectedDay===d?"active":"")+(d===todayDow?" isToday":"")} onClick={() => setSelectedDay(d)}>
@@ -12726,7 +12736,7 @@ function WorkoutShelf({ itemsEntity, completionsEntity, notesEntity, foldersEnti
       {selectedItems.length === 0 ? (
         <div className="flashEmpty">
           <div className="flashEmptyIcon"><Dumbbell size={30}/></div>
-          <h3>Nenhum treino em {WEEKDAY_LABELS[selectedDay]}</h3>
+          <h3>Nenhum treino {plan === "casa" ? "em casa" : "na academia"} · {WEEKDAY_LABELS[selectedDay]}</h3>
           <p>Adicione os exercícios e metas planejados pra esse dia da semana.</p>
           <button className="add" onClick={() => setItemModal("new")}><Plus size={16}/> Adicionar treino</button>
         </div>
@@ -12760,7 +12770,7 @@ function WorkoutShelf({ itemsEntity, completionsEntity, notesEntity, foldersEnti
         </div>
       )}
 
-      <WorkoutDayNotes key={selectedDay} text={notesOf(selectedDay)} onSave={(t) => saveDayNotes(selectedDay, t)}/>
+      <WorkoutDayNotes key={`${plan}:${selectedDay}`} text={notesOf(selectedDay)} onSave={(t) => saveDayNotes(selectedDay, t)}/>
 
       {importOpen && <WorkoutImportModal defaultDay={selectedDay} onClose={() => setImportOpen(false)} onImport={importWorkout}/>}
     </div>

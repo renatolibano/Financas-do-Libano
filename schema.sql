@@ -1760,3 +1760,10 @@ create policy "update_own_achievement_images" on storage.objects for update
   using (bucket_id = 'achievement_images' and (storage.foldername(name))[1] = auth.uid()::text);
 create policy "delete_own_achievement_images" on storage.objects for delete
   using (bucket_id = 'achievement_images' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- Atualização: Treino com dois planos (academia / casa). Linhas antigas ficam em "academia".
+alter table workout_plan_items add column if not exists plan text not null default 'academia' check (plan in ('academia','casa'));
+alter table workout_day_notes add column if not exists plan text not null default 'academia' check (plan in ('academia','casa'));
+-- a observação por dia era única por (usuário, dia); agora é única por (usuário, plano, dia)
+alter table workout_day_notes drop constraint if exists workout_day_notes_user_id_day_of_week_key;
+create unique index if not exists workout_day_notes_user_plan_day on workout_day_notes(user_id, plan, day_of_week);

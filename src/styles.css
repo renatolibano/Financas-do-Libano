@@ -3650,3 +3650,8 @@ body:has(.mobileTabBarPanel.open):has(.abMini:not(.muMini)) .muMini{bottom:206px
   .cqCard,.cqCard:hover,.cqTierOpt:hover{transform:none}
   .cqConfetti{display:none}
 }
+
+/* Treino: alternar entre Academia e Em casa */
+.workoutPlanSwitch{display:inline-flex;gap:4px;padding:4px;margin-bottom:14px;border:1px solid var(--border);border-radius:14px;background:var(--bg-surface)}
+.workoutPlanSwitch button{display:flex;align-items:center;gap:7px;padding:9px 16px;border-radius:10px;font-size:13px;font-weight:700;color:var(--text-2)}
+.workoutPlanSwitch button.active{background:var(--accent);color:var(--accent-text-on)}
