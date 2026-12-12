@@ -1,6 +1,6 @@
 import { isNative, appOrigin, syncReminderNotifications, testNativeNotification, saveBlobNative, printNative } from "./lib/native";
 import UpdateBanner from "./components/UpdateBanner";
-import React, {useMemo, useState, useEffect, useLayoutEffect, useRef} from "react";
+import React, {useMemo, useState, useEffect, useLayoutEffect, useRef, lazy, Suspense} from "react";
 import {createRoot} from "react-dom/client";
 import {createPortal} from "react-dom";
 import {
@@ -62,8 +62,8 @@ import { findExcerptRanges, excerptLineRects } from "./lib/excerptHighlight";
 import { runNoteAi } from "./lib/noteAi";
 import { AudiobookHost } from "./Audiobooks";
 import { MusicHost } from "./Music";
-import StravaRuns from "./Strava";
-import Achievements from "./Achievements";
+const StravaRuns = lazy(() => import("./Strava"));
+const Achievements = lazy(() => import("./Achievements"));
 import { hasPendingStravaCallback } from "./lib/strava";
 import { Footprints, Music2, TabletSmartphone, Medal, Home } from "lucide-react";
 import { useAudioStats, imageToCoverThumb } from "./lib/audiobooks";
@@ -559,6 +559,17 @@ function PublishUpdateForm({ onPublish }) {
 }
 
 function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoLockMinutes}){
+  // Lembrete: se faz mais de 30 dias que o último backup foi exportado, avisa uma vez por abertura do app.
+  // Na primeira vez só marca a data de hoje (não cobra backup de quem acabou de começar).
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const last = Number(loadLocal("last-backup", 0)) || 0;
+      if (!last) { saveLocal("last-backup", Date.now()); return; }
+      const days = Math.floor((Date.now() - last) / 86400000);
+      if (days >= 30) toast(`Faz ${days} dias desde o seu último backup. Exporte em Configurações para não perder seus dados.`);
+    }, 6000);
+    return () => clearTimeout(t);
+  }, []);
   // Tela inicial (Configurações): a página com que o app abre. Só lê o valor
   // salvo uma vez, na montagem — depois disso "page" navega normalmente e
   // não volta a seguir esse valor até o app ser reaberto/recarregado.
@@ -1244,6 +1255,7 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+      saveLocal("last-backup", Date.now());
     } catch (e) {
       console.error(e);
       alert("Não foi possível gerar o backup: " + (e.message || e));
@@ -1355,6 +1367,7 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
     .filter(item => item && (item.type !== "group" || item.children.length > 0));
   const [openGroups,setOpenGroups] = useState({});
   const goTo = (key)=>{
+    if (key === page) window.dispatchEvent(new CustomEvent("libano-nav-reselect", { detail: key }));
     setPage(key);
     if(window.innerWidth<=760) setMobileOpen(false);
     // Em telas de toque, o navegador às vezes mantém o estado ":hover"/":active"
@@ -1469,7 +1482,7 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
       {page==="Baixador" && <Downloader/>}
       {page==="Cozinha" && <Kitchen entity={recipes} foldersEntity={recipeFolders} shoppingEntity={shoppingItems} session={session}/>}
       {page==="Gráfico" && <ActivityChartPage itemsEntity={activityItems} logsEntity={activityLogs} todosEntity={activityTodos} session={session}/>}
-      {page==="Conquistas" && <Achievements entity={achievements} session={session}/>}
+      {page==="Conquistas" && <Suspense fallback={null}><Achievements entity={achievements} session={session}/></Suspense>}
 
       <ToastHost/>
 
@@ -11915,7 +11928,7 @@ function workoutRestLabel(it) {
 function workoutValueLabel(it) {
   if (it.metric === "tempo") return fmtWorkoutSeconds(it.amount);
   if (it.metric === "quantidade") return workoutRepsLabel(it);
-  return `${fmtNum(it.amount)}kg`;
+  return Number(it.amount) > 0 ? `${fmtNum(it.amount)}kg` : ""; // sem carga definida: não mostra "0kg"
 }
 // "12x · 55kg" / "12x" / "1'30\"" — resumo de UM exercício de um treino conjugado.
 function workoutPartBrief(p) {
@@ -11923,7 +11936,7 @@ function workoutPartBrief(p) {
   const bits = [];
   if (p.reps != null) bits.push(`${fmtRangeNum(p.reps, p.reps_max)}x`);
   else if (p.metric === "quantidade" && p.amount != null) bits.push(`${fmtNum(p.amount)}x`);
-  if (p.metric === "carga" && p.amount != null) bits.push(`${fmtNum(p.amount)}kg`);
+  if (p.metric === "carga" && Number(p.amount) > 0) bits.push(`${fmtNum(p.amount)}kg`);
   return bits.join(" · ");
 }
 function workoutSummaryText(it) {
@@ -11936,7 +11949,8 @@ function workoutSummaryText(it) {
     return parts.join(" · ");
   }
   if (it.metric === "carga" && it.reps != null) parts.push(workoutRepsLabel(it));
-  parts.push(workoutValueLabel(it));
+  const valueLabel = workoutValueLabel(it);
+  if (valueLabel) parts.push(valueLabel);
   if (Number(it.rest_seconds) > 0) parts.push(`intervalo ${workoutRestLabel(it)}`);
   return parts.join(" · ");
 }
@@ -12431,6 +12445,11 @@ function WorkoutShelf({ itemsEntity, completionsEntity, notesEntity, foldersEnti
   // Se o Strava acabou de redirecionar de volta com o código de autorização, já abre em "runs".
   const [view, setView] = useState(() => (hasPendingStravaCallback() ? "runs" : "week")); // "week" | "library" | "runs"
   const [playerOpenId, setPlayerOpenId] = useState(null);
+  useEffect(() => { // tocar em "Treino" no menu estando em Biblioteca/Corridas volta para a semana
+    const h = (e) => { if (e.detail === "Treino") setView("week"); };
+    window.addEventListener("libano-nav-reselect", h);
+    return () => window.removeEventListener("libano-nav-reselect", h);
+  }, []);
   const [sessions, setSessions] = usePersistentState("libano-workout-session", {});
   const [evo, setEvo] = useState(null); // null | { items, title, finished }
   // Histórico de carga (tabela workout_load_history, sincroniza entre aparelhos): uma linha por exercício por dia,
@@ -12579,6 +12598,32 @@ function WorkoutShelf({ itemsEntity, completionsEntity, notesEntity, foldersEnti
     }
   };
 
+  // Copia todos os treinos (e observações) do plano ativo para o outro plano, sem apagar nada do destino.
+  const copyPlanToOther = async () => {
+    setCopyMenuOpen(false);
+    const target = plan === "casa" ? "academia" : "casa";
+    const label = (k) => (k === "casa" ? "Em casa" : "Academia");
+    const src = items.filter(it => it.day_of_week != null && planOf(it) === plan).sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+    if (!src.length) { toast("Nenhum treino neste plano para copiar.", "error"); return; }
+    const targetHas = items.some(it => it.day_of_week != null && planOf(it) === target);
+    const msg = targetHas
+      ? `O plano "${label(target)}" já tem treinos. Copiar mais ${src.length} de "${label(plan)}" para lá (nada será apagado)?`
+      : `Copiar os ${src.length} treinos de "${label(plan)}" para "${label(target)}"?`;
+    if (!confirm(msg)) return;
+    const tf = target === "casa" ? { plan: "casa" } : {};
+    for (const it of src) {
+      const { id, user_id, created_at, plan: _p, sort_order, ...rest } = it;
+      const newId = crypto.randomUUID();
+      await addItem({ id: newId, ...rest, ...tf });
+      try { const gif = await idbGet(`workout_gif:${id}`, null); if (gif) await idbSet(`workout_gif:${newId}`, gif); } catch (e) { console.error(e); }
+    }
+    for (const n of dayNotes.filter(n => n.day_of_week != null && planOf(n) === plan)) {
+      if (dayNotes.some(x => x.day_of_week === n.day_of_week && planOf(x) === target)) continue;
+      await addDayNote({ id: crypto.randomUUID(), day_of_week: n.day_of_week, ...tf, text: n.text });
+    }
+    toast(`Treinos copiados para "${label(target)}".`);
+  };
+
   const startKey = `${sessionKey}@start`; // hora em que o treino começou (só neste aparelho, junto do progresso)
   const startWorkout = () => {
     setSessions(all => (all && all[startKey] ? all : { ...(all || {}), [startKey]: Date.now() }));
@@ -12613,7 +12658,7 @@ function WorkoutShelf({ itemsEntity, completionsEntity, notesEntity, foldersEnti
   }
 
   if (view === "runs") {
-    return <StravaRuns onBack={() => setView("week")} />;
+    return <Suspense fallback={null}><StravaRuns onBack={() => setView("week")} /></Suspense>;
   }
 
   if (view === "library") {
@@ -12689,6 +12734,7 @@ function WorkoutShelf({ itemsEntity, completionsEntity, notesEntity, foldersEnti
               <div className="workoutCopyMenu">
                 <button type="button" disabled={!selectedItems.length} onClick={() => copyWorkout("day")}><Copy size={13}/> Copiar {WEEKDAY_FULL[selectedDay]}</button>
                 <button type="button" disabled={!items.length} onClick={() => copyWorkout("week")}><Copy size={13}/> Copiar semana inteira</button>
+                <button type="button" onClick={copyPlanToOther}><Copy size={13}/> Duplicar para {plan === "casa" ? "Academia" : "Em casa"}</button>
               </div>
             </>}
           </div>

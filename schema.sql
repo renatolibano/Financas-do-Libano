@@ -1716,6 +1716,7 @@ do $$ declare t text; begin foreach t in array array['bank_events','bank_sync_st
  execute format('create policy "delete_own_%1$s" on %1$s for delete using(auth.uid()=user_id)',t);
 end loop; end $$;
 
+
 -- Atualização: aba Conquistas (medalhas bronze/prata/ouro, com história e fotos).
 -- "photos" guarda uma lista [{id, url, caption}]; as imagens ficam no bucket público
 -- "achievement_images" (mesmo padrão dos outros buckets de imagem do app).
@@ -1767,3 +1768,6 @@ alter table workout_day_notes add column if not exists plan text not null defaul
 -- a observação por dia era única por (usuário, dia); agora é única por (usuário, plano, dia)
 alter table workout_day_notes drop constraint if exists workout_day_notes_user_id_day_of_week_key;
 create unique index if not exists workout_day_notes_user_plan_day on workout_day_notes(user_id, plan, day_of_week);
+
+-- Atualização: Conquistas favoritas.
+alter table achievements add column if not exists favorite boolean not null default false;

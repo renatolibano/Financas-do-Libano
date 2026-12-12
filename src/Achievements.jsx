@@ -2,9 +2,10 @@ import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Trophy, Plus, X, Check, Pencil, Trash2, ChevronLeft, ChevronRight, Camera, ImagePlus, Search,
-  Shuffle, CalendarDays, Sparkles,
+  Shuffle, CalendarDays, Sparkles, Star, Share2,
 } from "lucide-react";
 import { cloudConfigured } from "./lib/supabaseClient";
+import { isNative, saveBlobNative } from "./lib/native";
 import { useCachedImageUrl } from "./lib/imageCache";
 import {
   photoToBlob, photoToDataUrl, uploadAchievementPhoto, deleteAchievementPhotos, isStoredAchievementImage,
@@ -151,6 +152,103 @@ function Photo({ src, alt, className }) {
   const url = useCachedImageUrl(src);
   if (!url) return <div className={"cqPhotoPlaceholder " + (className || "")}><Camera size={22} /></div>;
   return <img className={className} src={url} alt={alt || ""} draggable={false} />;
+}
+
+// ---------- Imagem para compartilhar ----------
+
+function loadImg(src, cors) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    if (cors) img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("imagem não carregou"));
+    img.src = src;
+  });
+}
+function wrapText(ctx, text, maxW, maxLines) {
+  const words = String(text || "").split(/\s+/).filter(Boolean);
+  const lines = [];
+  let cur = "";
+  for (const w of words) {
+    const test = cur ? cur + " " + w : w;
+    if (ctx.measureText(test).width > maxW && cur) { lines.push(cur); cur = w; } else cur = test;
+  }
+  if (cur) lines.push(cur);
+  if (lines.length > maxLines) {
+    lines.length = maxLines;
+    let last = lines[maxLines - 1];
+    while (last.length > 1 && ctx.measureText(last + "…").width > maxW) last = last.slice(0, -1);
+    lines[maxLines - 1] = last.replace(/\s+$/, "") + "…";
+  }
+  return lines;
+}
+
+// Monta um cartão 1080x1350 com a medalha, o título, a data e a primeira foto (se der para usar).
+async function buildShareImage(item, medalSvg) {
+  const W = 1080, H = 1350, tier = tierOf(item.tier), t = TIERS[tier];
+  const FONT = "Inter, system-ui, -apple-system, Segoe UI, sans-serif";
+  const canvas = document.createElement("canvas");
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext("2d");
+
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, "#1b2238"); bg.addColorStop(1, "#0a0d16");
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  const glow = ctx.createRadialGradient(W / 2, 330, 10, W / 2, 330, 560);
+  glow.addColorStop(0, t.tint.replace(/,[^,]*\)$/, ",.55)")); glow.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
+
+  if (medalSvg) {
+    try {
+      const clone = medalSvg.cloneNode(true);
+      clone.querySelectorAll(".cqMedalShine").forEach((n) => n.remove());
+      clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      clone.setAttribute("width", "300"); clone.setAttribute("height", "360");
+      const xml = new XMLSerializer().serializeToString(clone);
+      const img = await loadImg("data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml), false);
+      ctx.drawImage(img, W / 2 - 150, 100, 300, 360);
+    } catch (e) { console.error(e); }
+  }
+
+  ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = t.c2; ctx.font = `700 30px ${FONT}`;
+  ctx.fillText(t.full.toUpperCase(), W / 2, 540);
+
+  ctx.fillStyle = "#ffffff"; ctx.font = `800 68px ${FONT}`;
+  const titleLines = wrapText(ctx, item.title, 900, 3);
+  titleLines.forEach((l, i) => ctx.fillText(l, W / 2, 625 + i * 80));
+  let y = 625 + (titleLines.length - 1) * 80 + 64;
+
+  ctx.fillStyle = "#9aa4b8"; ctx.font = `500 32px ${FONT}`;
+  ctx.fillText(fmtLong(dateOf(item)) + (item.mood ? "  " + item.mood : ""), W / 2, y);
+  y += 50;
+
+  const first = Array.isArray(item.photos) && item.photos[0];
+  let drewPhoto = false;
+  if (first) {
+    try {
+      const img = await loadImg(first.url, true);
+      const bw = 900, bh = Math.min(1240 - y, 420), bx = (W - bw) / 2;
+      if (bh > 150) {
+        ctx.save();
+        ctx.beginPath(); ctx.roundRect(bx, y, bw, bh, 28); ctx.clip();
+        const r = Math.max(bw / img.width, bh / img.height);
+        const dw = img.width * r, dh = img.height * r;
+        ctx.drawImage(img, bx + (bw - dw) / 2, y + (bh - dh) / 2, dw, dh);
+        ctx.restore();
+        drewPhoto = true;
+      }
+    } catch (e) { /* foto de outro domínio sem permissão: segue sem ela */ }
+  }
+  if (!drewPhoto && item.description) {
+    ctx.fillStyle = "#c3cada"; ctx.font = `400 36px ${FONT}`;
+    wrapText(ctx, item.description, 860, 5).forEach((l, i) => ctx.fillText(l, W / 2, y + 40 + i * 54));
+  }
+
+  ctx.fillStyle = "#6b7488"; ctx.font = `600 26px ${FONT}`;
+  ctx.fillText("Libano · Conquistas", W / 2, H - 54);
+
+  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Falha ao gerar imagem"))), "image/jpeg", 0.92));
 }
 
 // ---------- Confete ----------
@@ -331,6 +429,8 @@ function AchievementDetail({ item, entity, session, onBack, onEdit, onDelete }) 
   const photos = Array.isArray(item.photos) ? item.photos : [];
 
   const fileRef = useRef(null);
+  const heroMedalRef = useRef(null);
+  const [sharing, setSharing] = useState(false);
   const [busy, setBusy] = useState(0); // quantas fotos estão sendo processadas
   const [viewIndex, setViewIndex] = useState(null);
 
@@ -391,6 +491,31 @@ function AchievementDetail({ item, entity, session, onBack, onEdit, onDelete }) 
     if (res !== null && cloud && isStoredAchievementImage(photo.url)) deleteAchievementPhotos(userId, item.id, [photo.id]).catch(() => {});
   };
 
+  const shareImage = async () => {
+    setSharing(true);
+    try {
+      const blob = await buildShareImage({ ...item, photos }, heroMedalRef.current?.querySelector("svg"));
+      const name = "conquista-" + (norm(item.title).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "libano") + ".jpg";
+      if (isNative) {
+        await saveBlobNative(blob, name, { share: true });
+      } else {
+        const file = new File([blob], name, { type: "image/jpeg" });
+        if (navigator.canShare?.({ files: [file] })) {
+          await navigator.share({ files: [file], title: item.title });
+        } else {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+      }
+    } catch (e) {
+      if (e?.name !== "AbortError") { console.error(e); alert("Não foi possível gerar a imagem para compartilhar."); }
+    } finally {
+      setSharing(false);
+    }
+  };
+
   const ago = timeAgo(dateOf(item));
 
   return (
@@ -398,13 +523,15 @@ function AchievementDetail({ item, entity, session, onBack, onEdit, onDelete }) 
       <div className="cqDetailBar">
         <button className="ghost" onClick={onBack}><ChevronLeft size={16} /> Conquistas</button>
         <div className="flashHeadActions">
+          <button className={"ghost cqFavBtn" + (item.favorite ? " on" : "")} onClick={() => update(item.id, { favorite: !item.favorite })} aria-pressed={!!item.favorite} title={item.favorite ? "Tirar dos favoritos" : "Marcar como favorita"}><Star size={14} fill={item.favorite ? "currentColor" : "none"} /> {item.favorite ? "Favorita" : "Favoritar"}</button>
+          <button className="ghost" onClick={shareImage} disabled={sharing}><Share2 size={14} /> {sharing ? "Gerando..." : "Compartilhar"}</button>
           <button className="ghost" onClick={onEdit}><Pencil size={14} /> Editar</button>
           <button className="ghost danger" onClick={onDelete}><Trash2 size={14} /> Excluir</button>
         </div>
       </div>
 
       <section className={"cqHero cqHero--" + tier}>
-        <div className="cqHeroMedal"><Medal tier={tier} size={132} animated /></div>
+        <div className="cqHeroMedal" ref={heroMedalRef}><Medal tier={tier} size={132} animated /></div>
         <div className="cqHeroText">
           <span className={"cqTierTag cqTierTag--" + tier}>{TIERS[tier].full}</span>
           <h2>{item.title}</h2>
@@ -460,6 +587,7 @@ function AchievementCard({ item, onOpen }) {
   const n = Array.isArray(item.photos) ? item.photos.length : 0;
   return (
     <button type="button" className={"cqCard cqCard--" + tier} onClick={onOpen}>
+      {item.favorite ? <Star className="cqCardFav" size={15} fill="currentColor" aria-label="Favorita" /> : null}
       <div className="cqCardMedal"><Medal tier={tier} size={84} /></div>
       <b className="cqCardTitle">{item.title}</b>
       <small className="cqCardDate">{fmtShort(dateOf(item))}</small>
@@ -487,6 +615,12 @@ export default function Achievements({ entity, session }) {
   const [confetti, setConfetti] = useState(false);
   const [cheer] = useState(() => CHEERS[Math.floor(Math.random() * CHEERS.length)]);
 
+  useEffect(() => { // tocar em "Conquistas" no menu estando dentro de uma conquista volta para a lista
+    const h = (e) => { if (e.detail === "Conquistas") { setOpenId(null); setForm(null); } };
+    window.addEventListener("libano-nav-reselect", h);
+    return () => window.removeEventListener("libano-nav-reselect", h);
+  }, []);
+
   const open = openId ? items.find((a) => a.id === openId) : null;
   // Se a conquista aberta sumir (ex.: excluída em outro aparelho), volta para a lista.
   useEffect(() => { if (openId && !loading && !open) setOpenId(null); }, [openId, loading, open]);
@@ -512,7 +646,7 @@ export default function Achievements({ entity, session }) {
 
   const visible = useMemo(() => {
     const q = norm(query.trim());
-    let list = items.filter((a) => (tierFilter === "todas" || tierOf(a.tier) === tierFilter)
+    let list = items.filter((a) => (tierFilter === "todas" || (tierFilter === "fav" ? !!a.favorite : tierOf(a.tier) === tierFilter))
       && (!q || norm(a.title).includes(q) || norm(a.description).includes(q)
         || (Array.isArray(a.photos) && a.photos.some((p) => norm(p.caption).includes(q)))));
     const byDate = (x, y) => dateOf(y).localeCompare(dateOf(x));
@@ -632,6 +766,9 @@ export default function Achievements({ entity, session }) {
             <label className="cqSearch"><Search size={14} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar conquista, história ou legenda…" /></label>
             <div className="cqChips">
               <button type="button" className={tierFilter === "todas" ? "on" : ""} onClick={() => setTierFilter("todas")}>Todas <small>{items.length}</small></button>
+              {items.some((a) => a.favorite) && (
+                <button type="button" className={tierFilter === "fav" ? "on" : ""} onClick={() => setTierFilter(tierFilter === "fav" ? "todas" : "fav")}><Star size={12} /> Favoritas <small>{items.filter((a) => a.favorite).length}</small></button>
+              )}
               {TIER_ORDER.map((k) => (
                 <button type="button" key={k} className={(tierFilter === k ? "on " : "") + "cqChip--" + k} onClick={() => setTierFilter(tierFilter === k ? "todas" : k)}>{TIERS[k].label} <small>{counts[k]}</small></button>
               ))}
