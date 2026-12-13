@@ -42,6 +42,16 @@ import { getPluggyConnectToken, syncPluggyItem, syncAllBankConnections } from ".
 import { createInviteCode, acceptInviteCode, getMyPartners } from "./lib/partners";
 import { useEntity } from "./lib/useEntity";
 import { useTransactions } from "./lib/useTransactions";
+import { useFinanceBalances } from "./finance/data";
+import { incomeExpense, expenseByCategory, isOperating, debtRemainingOf } from "./finance/calc";
+const FinPages = lazy(() => import("./finance/pages"));
+const TxExplorer = lazy(() => import("./finance/Movimentacoes"));
+const FinCards = lazy(() => import("./finance/Cartoes"));
+const FinDebts = lazy(() => import("./finance/Dividas"));
+const FinBudget = lazy(() => import("./finance/Orcamento"));
+const FinOverview = lazy(() => import("./finance/Overview"));
+const FinFixed = lazy(() => import("./finance/Pagamentos").then(m => ({default: m.FinFixed})));
+const FinRecurring = lazy(() => import("./finance/Pagamentos").then(m => ({default: m.FinRecurring})));
 import { clearLocal, usePersistentState, loadLocal, saveLocal, removeLocalKey } from "./lib/storage";
 import { isOffline, pendingCount, subscribeOutbox, flushOutbox } from "./lib/offlineQueue";
 import { hashPin } from "./lib/lock";
@@ -292,7 +302,7 @@ const initialCardPurchases = [
 // separada do navTree (que é montado dentro do App) porque esse aqui não
 // depende de nenhum estado do componente.
 const HOME_PAGE_OPTIONS = [
-  { group: "Finanças", pages: ["Visão Geral","Movimentações","Pagamentos Fixos","Dívidas","Cartões","Orçamento","Metas","Recorrentes",{key:"Lista de Compras", label:"Lista de compras"}] },
+  { group: "Finanças", pages: ["Visão Geral","Movimentações","Contas","Cartões","Pagamentos Fixos","Recorrentes","Dívidas","Orçamento","Investimentos","Patrimônio","Planejamento",{key:"Fluxo de Caixa", label:"Fluxo de caixa"},"Análises","Metas",{key:"Lista de Compras", label:"Lista de compras"}] },
   { group: "Lembretes", pages: [{key:"Lembretes Comuns", label:"Lembretes comuns"},"Aniversários"] },
   { group: "Geral", pages: ["Calendário","Notas","Cozinha","Gráfico","Conquistas"] },
   { group: "Livros", pages: [{key:"Biblioteca", label:"Dashboard da biblioteca"},{key:"Livros Lendo", label:"Lendo agora"},{key:"Livros Lidos", label:"Livros que já li"},{key:"Livros Para Ler", label:"Livros que quero ler"}] },
@@ -691,7 +701,7 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
   // Detalhes das movimentações do banco (pendente, estabelecimento, Pix…) — só carrega quando a aba Movimentações é aberta, e só os últimos 4 meses.
   const txDetails = useEntity("transaction_details", [], session, "asc", {enabled: visitedPages.has("Movimentações"), gteColumn: "tx_date", gteValue: isoAddDays(todayISO(), -120)});
   // Detalhes dos empréstimos (parcelas, juros, CET, saldo devedor) — só carrega quando a aba Dívidas é aberta.
-  const loanDetails = useEntity("loan_details", [], session, "asc", {enabled: visitedPages.has("Dívidas")});
+  const loanDetails = useEntity("loan_details", [], session, "asc", {enabled: visitedPages.has("Dívidas") || visitedPages.has("Fluxo de Caixa")});
   // Avisos de movimentações novas (entrou/saiu dinheiro) e quando a Pluggy leu o banco pela última vez — preenchidos pela função pluggy-sync.
   const bankEvents = useEntity("bank_events", [], session, "desc", {gteColumn: "created_at", gteValue: isoAddDays(todayISO(), -30)});
   const bankStatus = useEntity("bank_sync_status", [], session);
@@ -785,6 +795,16 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
   const budgets = useEntity("budgets", [], session);
   const goals = useEntity("goals", [], session);
   const recurring = useEntity("recurring_payments", [], session);
+  // Central financeira: contas, investimentos, patrimônio, planejamento (tabelas em schema.sql, bloco "CENTRAL FINANCEIRA").
+  const finAccounts = useEntity("fin_accounts", [], session);
+  const investments = useEntity("investments", [], session);
+  const finAssets = useEntity("fin_assets", [], session);
+  const finLiabilities = useEntity("fin_liabilities", [], session);
+  const investMoves = useEntity("investment_moves", [], session, "asc", {enabled: ["Investimentos","Patrimônio","Análises","Visão Geral"].some(k=>visitedPages.has(k))});
+  const debtPayments = useEntity("debt_payments", [], session, "asc", {enabled: ["Dívidas","Análises","Fluxo de Caixa"].some(k=>visitedPages.has(k))});
+  const netSnapshots = useEntity("net_worth_snapshots", [], session, "asc", {enabled: ["Patrimônio","Análises","Visão Geral"].some(k=>visitedPages.has(k))});
+  const finScenarios = useEntity("fin_scenarios", [], session, "asc", {enabled: ["Planejamento","Análises"].some(k=>visitedPages.has(k))});
+  const finBal = useFinanceBalances(session, transactions, finAccounts.data);
   const studyGoals = useEntity("study_goals", initialStudyGoals, session);
   // Aba "Gráfico": afazeres cadastrados pela pessoa (ex.: Livros, Inglês,
   // Matemática) e os registros de quais deles foram feitos em cada dia.
@@ -944,7 +964,7 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
   // Só roda nessas duas telas — abrir o app direto em "Notas", por exemplo,
   // não deveria puxar o mês financeiro.
   useEffect(() => {
-    if (page !== "Visão Geral" && page !== "Orçamento" && page !== "Movimentações") return;
+    if (!["Visão Geral","Orçamento","Movimentações","Análises"].includes(page)) return;
     transactions.loadMonth(selectedMonth);
   }, [page, selectedMonth, transactions.loadMonth]);
 
@@ -954,9 +974,12 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
     const [dd,mm]=d.split("/");
     return mm===selectedMonth.slice(5);
   }),[transactions.data,selectedMonth]);
-  const income = useMemo(()=>monthTransactions.filter(x=>x.type==="in").reduce((a,b)=>a+b.value,0),[monthTransactions]);
-  const expense = useMemo(()=>monthTransactions.filter(x=>x.type==="out").reduce((a,b)=>a+b.value,0),[monthTransactions]);
-  const balance = useMemo(()=>transactions.data.filter(x=>x.type==="in").reduce((a,b)=>a+b.value,0)-transactions.data.filter(x=>x.type==="out").reduce((a,b)=>a+b.value,0),[transactions.data]);
+  // Só conta como receita/despesa o que é movimentação "normal" e paga: transferências, pagamentos de fatura e agendadas ficam de fora.
+  const monthOperating = useMemo(()=>monthTransactions.filter(x=>isOperating(x)),[monthTransactions]);
+  const monthIE = useMemo(()=>incomeExpense(monthTransactions),[monthTransactions]);
+  const income = monthIE.income;
+  const expense = monthIE.expense;
+  const balance = useMemo(()=>transactions.data.filter(x=>(x.status||"paid")==="paid" && !((x.kind||"normal")==="normal" && x.card_id) && !((x.kind||"normal")==="transfer" && x.account_to_id)).reduce((a,x)=>a+(x.type==="in"?1:-1)*(Number(x.value)||0),0),[transactions.data]);
   // Saldo calculado no banco (soma feita pelo Postgres, sem depender de ter
   // baixado TODAS as movimentações) — ver get_transactions_balance no
   // schema.sql. Fica null até a primeira resposta (ou no modo local, sem
@@ -986,7 +1009,7 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
   }, [session?.user?.id, transactions.balanceVersion]);
   const displayedBalance = cloudBalance != null ? cloudBalance : balance;
   const fixedTotal = fixed.data.reduce((a,b)=>a+b.value,0);
-  const debtRemaining = debts.data.reduce((a,b)=>a+(b.total-b.paid),0);
+  const debtRemaining = debts.data.reduce((a,b)=>a+debtRemainingOf(b),0);
   const cardBill = cardPurchases.data.reduce((a,b)=>a+b.value,0);
 
   // Enquanto não há integração bancária, a pessoa pode preencher esses 4 números
@@ -998,7 +1021,9 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
   const bankSum = (t)=>bankAccounts.data.filter(a=>a.type===t).reduce((x,a)=>x+(Number(a.balance)||0),0);
   const hasBankAccounts = bankAccounts.data.some(a=>a.type==="BANK");
   const hasBankCards = bankAccounts.data.some(a=>a.type==="CREDIT");
-  const effectiveBalance = overview.balance ?? (hasBankAccounts ? bankSum("BANK") : displayedBalance);
+  // Saldo total: contas do banco (se conectado) ou movimentações sem conta + saldo das contas cadastradas à mão.
+  const cashTotal = hasBankAccounts ? bankSum("BANK") + (finBal.ok ? finBal.total : 0) : (finBal.ok ? finBal.unassigned + finBal.total : displayedBalance);
+  const effectiveBalance = overview.balance ?? cashTotal;
   const effectiveIncome = overview.income ?? income;
   const effectiveExpense = overview.expense ?? expense;
   const effectiveCardBill = overview.cardBill ?? (hasBankCards ? bankSum("CREDIT") : cardBill);
@@ -1008,7 +1033,7 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
 
   // Quanto ainda resta dos limites de orçamento cadastrados neste mês.
   const budgetLimitTotal = useMemo(()=>budgets.data.reduce((a,b)=>a+(Number(b.limit_value)||0),0),[budgets.data]);
-  const budgetSpentTotal = useMemo(()=>budgets.data.reduce((a,b)=>a+monthTransactions.filter(t=>t.type==="out"&&t.cat===b.cat).reduce((x,y)=>x+y.value,0),0),[budgets.data,monthTransactions]);
+  const budgetSpentTotal = useMemo(()=>{ const m=expenseByCategory(monthTransactions); return budgets.data.reduce((a,b)=>a+(m[b.cat]||0),0); },[budgets.data,monthTransactions]);
   const budgetAvailable = budgetLimitTotal - budgetSpentTotal;
 
   // Tudo que tem uma data/prazo e falta exatamente 1 dia entra no sininho de notificações.
@@ -1035,7 +1060,7 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
       }
     });
     fixed.data.forEach(f=>{
-      if(daysUntilMonthlyDay(f.day)===1){
+      if(f.active!==false && daysUntilMonthlyDay(f.day)===1){
         items.push({
           id:"fixed-"+f.id, title:f.name,
           subtitle:"Pagamento fixo vence amanhã",
@@ -1044,7 +1069,7 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
       }
     });
     recurring.data.forEach(r=>{
-      if(daysUntilMonthlyDay(r.day)===1){
+      if(r.active!==false && daysUntilMonthlyDay(r.day)===1){
         items.push({
           id:"rec-"+r.id, title:r.name,
           subtitle:"Pagamento recorrente vence amanhã",
@@ -1231,6 +1256,7 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
           transacoes: transactions.data, pagamentos_fixos: fixed.data, dividas: debts.data,
           compras_cartao: cardPurchases.data, orcamentos: budgets.data, metas: goals.data,
           recorrentes: recurring.data, valores_manuais_visao_geral: overview,
+          central_financeira: { contas: finAccounts.data, investimentos: investments.data, movimentos_investimentos: investMoves.data, pagamentos_dividas: debtPayments.data, bens: finAssets.data, obrigacoes: finLiabilities.data, historico_patrimonio: netSnapshots.data, cenarios: finScenarios.data },
         },
         lembretes_calendario: { lembretes: reminders.data, eventos_recorrentes: calendarEvents.data },
         notas: notes.data,
@@ -1306,16 +1332,29 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
   };
 
 
+  // Contexto da central financeira (dados já carregados no App) repassado às páginas novas.
+  const finCtx = {
+    accounts:finAccounts, investments, moves:investMoves, debts, debtPayments, assets:finAssets, liabilities:finLiabilities,
+    snapshots:netSnapshots, scenarios:finScenarios, fixed, recurring, budgets, bal:finBal,
+    bank:{accounts:bankAccounts.data, bills:cardBills.data, details:investDetails.data, loans:loanDetails.data},
+    month:selectedMonth, setMonth:setSelectedMonth, setPage, hideValues, aiAvailable, effectiveBalance, cashTotal, goals, monthIE,
+  };
   const navTree = [
     { type:"group", key:"financas", label:"Finanças", icon:WalletCards, children:[
       { key:"Visão Geral", icon:LayoutDashboard },
       { key:"Movimentações", icon:ArrowLeftRight },
-      { key:"Pagamentos Fixos", icon:CalendarClock },
-      { key:"Dívidas", icon:CircleDollarSign },
+      { key:"Contas", icon:Landmark },
       { key:"Cartões", icon:CreditCard },
-      { key:"Orçamento", icon:PiggyBank },
-      { key:"Metas", icon:Target },
+      { key:"Pagamentos Fixos", label:"Pagamentos fixos", icon:CalendarClock },
       { key:"Recorrentes", icon:Repeat2 },
+      { key:"Dívidas", icon:CircleDollarSign },
+      { key:"Orçamento", icon:PiggyBank },
+      { key:"Investimentos", icon:TrendingUp },
+      { key:"Patrimônio", icon:Scale },
+      { key:"Planejamento", icon:LineChart },
+      { key:"Fluxo de Caixa", label:"Fluxo de caixa", icon:AreaChart },
+      { key:"Análises", icon:Sparkles },
+      { key:"Metas", icon:Target },
       { key:"Lista de Compras", label:"Lista de compras", icon:ShoppingCart },
     ]},
     { type:"group", key:"lembretes", label:"Lembretes", icon:Bell, children:[
@@ -1451,14 +1490,16 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
     <main onClick={()=>{ if(mobileOpen && window.innerWidth<=760) setMobileOpen(false); }}>
       <header><div><h1>{page}</h1><p>{new Date().toLocaleDateString("pt-BR",{weekday:"long",day:"2-digit",month:"long"})}</p></div>{page==="Visão Geral" && currentHeaderQuote && <div className="headerQuote"><span className="headerQuoteMark headerQuoteMarkOpen">&ldquo;</span><span className="headerQuoteText">{currentHeaderQuote}</span><span className="headerQuoteMark headerQuoteMarkClose">&rdquo;</span></div>}<div className="headerActions"><div className="notifWrap"><button className="notifBellBtn" title="Novidades do app" onClick={()=>{ setShowUpdatesModal(true); appUpdates.refresh(); }}><Megaphone size={19}/>{unseenUpdatesCount>0 && <span className="notifBadge">{unseenUpdatesCount>9?"9+":unseenUpdatesCount}</span>}</button></div><NotificationsBell items={notifItems} goTo={goTo}/>{page==="Visão Geral" && <button className="add" onClick={()=>setShowOverviewEdit(true)}><Pencil size={17}/> Editar valores</button>}</div></header>
 
-      {page==="Visão Geral" && <Dashboard balance={effectiveBalance} income={effectiveIncome} expense={effectiveExpense} cardBill={effectiveCardBill} manualFields={overview} debtRemaining={debtRemaining} fixedTotal={fixedTotal} reminders={reminders.data} notes={notes.data} setPage={setPage} openNote={(id)=>{ setOpenNoteId(id); setPage("Notas"); }} askAI={askAI} aiInsight={aiInsight} aiLoading={aiLoading} aiError={aiError} aiAvailable={aiAvailable} month={selectedMonth} setMonth={setSelectedMonth} budgets={budgets.data} goals={goals.data} hideValues={hideValues} setHideValues={setHideValues} budgetAvailable={budgetAvailable} shoppingItems={shoppingItems.data} fixedCount={fixed.data.length} debtsCount={debts.data.length} transactions={monthTransactions} bankAccounts={bankAccounts.data} investDetails={investDetails.data} accountDetails={accountDetails.data} bankEvents={bankEvents.data} bankStatus={bankStatus.data} onSeenBankEvents={markBankEventsSeen}/>}
-      {page==="Movimentações" && <Transactions entity={transactions} details={txDetails.data} session={session} bankAvailable={cloudConfigured && !!session} onImported={()=>{ transactions.refresh(); bankAccounts.refresh(); cardPurchases.refresh(); cardBills.refresh(); cardInstallments.refresh(); investDetails.refresh(); accountDetails.refresh(); txDetails.refresh(); loanDetails.refresh(); bankEvents.refresh(); bankStatus.refresh(); debts.refresh(); }}/>}
-      {page==="Pagamentos Fixos" && <Fixed entity={fixed} total={fixedTotal}/>}
-      {page==="Dívidas" && <Debts entity={debts} remaining={debtRemaining} details={loanDetails.data}/>}
+      {page==="Visão Geral" && <Dashboard fin={finCtx} txEntity={transactions} balance={effectiveBalance} income={effectiveIncome} expense={effectiveExpense} cardBill={effectiveCardBill} manualFields={overview} debtRemaining={debtRemaining} fixedTotal={fixedTotal} reminders={reminders.data} notes={notes.data} setPage={setPage} openNote={(id)=>{ setOpenNoteId(id); setPage("Notas"); }} askAI={askAI} aiInsight={aiInsight} aiLoading={aiLoading} aiError={aiError} aiAvailable={aiAvailable} month={selectedMonth} setMonth={setSelectedMonth} budgets={budgets.data} goals={goals.data} hideValues={hideValues} setHideValues={setHideValues} budgetAvailable={budgetAvailable} shoppingItems={shoppingItems.data} fixedCount={fixed.data.length} debtsCount={debts.data.length} transactions={monthOperating} bankAccounts={bankAccounts.data} investDetails={investDetails.data} accountDetails={accountDetails.data} bankEvents={bankEvents.data} bankStatus={bankStatus.data} onSeenBankEvents={markBankEventsSeen}/>}
+      {page==="Movimentações" && <Transactions entity={transactions} fin={finCtx} details={txDetails.data} session={session} bankAvailable={cloudConfigured && !!session} onImported={()=>{ transactions.refresh(); bankAccounts.refresh(); cardPurchases.refresh(); cardBills.refresh(); cardInstallments.refresh(); investDetails.refresh(); accountDetails.refresh(); txDetails.refresh(); loanDetails.refresh(); bankEvents.refresh(); bankStatus.refresh(); debts.refresh(); }}/>}
+      {page==="Pagamentos Fixos" && <Suspense fallback={null}><FinFixed tx={transactions} fin={finCtx} session={session}/></Suspense>}
+      {page==="Dívidas" && <Suspense fallback={null}><FinDebts tx={transactions} fin={finCtx}/></Suspense>}
+      {page==="Cartões" && <Suspense fallback={null}><FinCards tx={transactions} fin={finCtx} session={session}/></Suspense>}
       {page==="Cartões" && <Cards entity={cardPurchases} bill={hasBankCards ? bankSum("CREDIT") : cardBill} bankCards={bankAccounts.data.filter(a=>a.type==="CREDIT")} bills={cardBills.data} installments={cardInstallments.data} accountDetails={accountDetails.data}/>}
-      {page==="Orçamento" && <Budgets entity={budgets} transactions={monthTransactions} month={selectedMonth}/>}
+      {page==="Orçamento" && <Suspense fallback={null}><FinBudget tx={transactions} fin={finCtx}/></Suspense>}
       {page==="Metas" && <Goals entity={goals} session={session}/>}
-      {page==="Recorrentes" && <Recurring entity={recurring} transactions={transactions}/>}
+      {page==="Recorrentes" && <Suspense fallback={null}><FinRecurring tx={transactions} fin={finCtx} session={session}/></Suspense>}
+      {["Contas","Investimentos","Patrimônio","Planejamento","Fluxo de Caixa","Análises"].includes(page) && <Suspense fallback={null}><FinPages page={page} session={session} tx={transactions} fin={finCtx}/></Suspense>}
       {page==="Lista de Compras" && <ShoppingList entity={shoppingItems} session={session}/>}
       {page==="Lembretes Comuns" && <CommonReminders entity={reminders}/>}
       {page==="Aniversários" && <Birthdays entity={reminders}/>}
@@ -1914,7 +1955,7 @@ function BankAccountsPanel({accounts, hideValues, details=[], accountDetails=[]}
 const FIN_COLORS = ["#ff6b6b","#f0b429","#4ade80","#60a5fa","#a06bff","#f472b6"];
 // Cor do consumo de um orçamento: verde até 75%, amarelo até 100%, vermelho acima.
 const budgetTone = (pct)=> pct>100 ? "#ff5c5c" : pct>=75 ? "#f0b429" : "#3ecf6a";
-function Dashboard({balance,income,expense,cardBill,manualFields,debtRemaining,fixedTotal,reminders,notes,setPage,openNote,askAI,aiInsight,aiLoading,aiError,aiAvailable,month,setMonth,budgets,goals,hideValues,setHideValues,budgetAvailable,shoppingItems,fixedCount,debtsCount,transactions=[],bankAccounts=[],investDetails=[],accountDetails=[],bankEvents=[],bankStatus=[],onSeenBankEvents}){
+function Dashboard({fin,txEntity,balance,income,expense,cardBill,manualFields,debtRemaining,fixedTotal,reminders,notes,setPage,openNote,askAI,aiInsight,aiLoading,aiError,aiAvailable,month,setMonth,budgets,goals,hideValues,setHideValues,budgetAvailable,shoppingItems,fixedCount,debtsCount,transactions=[],bankAccounts=[],investDetails=[],accountDetails=[],bankEvents=[],bankStatus=[],onSeenBankEvents}){
  // Dados reais do mês analisado: entradas/saídas por dia, gastos por categoria e nota de saúde financeira.
  const [yy,mm] = month.split("-").map(Number);
  const daysInMonth = new Date(yy,mm,0).getDate();
@@ -1937,6 +1978,7 @@ function Dashboard({balance,income,expense,cardBill,manualFields,debtRemaining,f
  const monthLabel = new Date(month+"-02").toLocaleDateString("pt-BR",{month:"long"});
  return <div className="content">
    <BankNews events={bankEvents} status={bankStatus} hideValues={hideValues} onSeen={onSeenBankEvents}/>
+   {fin && <Suspense fallback={null}><FinOverview tx={txEntity} fin={fin} income={fin.monthIE.income} expense={fin.monthIE.expense}/></Suspense>}
    <div className="mobileOverview">
      <div className="mobileBalanceCard">
        <div className="mobileBalanceHead">
@@ -2105,7 +2147,7 @@ function OverviewEditModal({overview, auto, onSave, onClose}){
 }
 const PAY_METHOD = { PIX:"Pix", TED:"TED", DOC:"DOC", BOLETO:"Boleto", TRANSFER:"Transferência", TRANSFERENCIA:"Transferência", CARD:"Cartão", DEBIT:"Débito", CREDIT:"Crédito", DEBIT_CARD:"Débito", CREDIT_CARD:"Crédito", WITHDRAWAL:"Saque", DEPOSIT:"Depósito", FEE:"Tarifa", TARIFA:"Tarifa" };
 const payMethodLabel = (m)=>{ const k = String(m||"").toUpperCase().replace(/\s+/g,"_"); const t = String(m||"").replace(/_/g," ").toLowerCase(); return PAY_METHOD[k] || (t.charAt(0).toUpperCase()+t.slice(1)); };
-function Transactions({entity,details=[],session,bankAvailable,onImported}){
+function Transactions({entity,details=[],session,bankAvailable,onImported,fin}){
   const dmap = {}; details.forEach(d=>{ dmap[d.pluggy_transaction_id]=d; });
   const { data, add: onAdd, remove: onDelete, loadMonth, loadedMonths, loadingAny, cloud } = entity;
   const [desc,setDesc]=useState(""); const [cat,setCat]=useState(""); const [value,setValue]=useState(""); const [type,setType]=useState("out");
@@ -2151,36 +2193,7 @@ function Transactions({entity,details=[],session,bankAvailable,onImported}){
         <button onClick={submit}><Plus/></button>
       </div>
     </div>
-    <div className="panel"><div className="panelTitle"><h2>Extrato</h2><span>{shown.length}{shown.length!==data.length ? ` de ${data.length}` : ""} movimentações</span></div>
-    <div className="txSummary">
-      <div><small>Entradas</small><b className="positive">{money(sumIn)}</b></div>
-      <div><small>Saídas</small><b className="negative">{money(sumOut)}</b></div>
-      <div><small>Saldo</small><b className={sumIn-sumOut>=0?"positive":"negative"}>{money(sumIn-sumOut)}</b></div>
-    </div>
-    <div className="txTools">
-      <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Buscar por descrição ou categoria"/>
-      <div className="modeToggle">
-        <button type="button" className={flt==="all"?"active":""} onClick={()=>setFlt("all")}>Todas</button>
-        <button type="button" className={flt==="in"?"active":""} onClick={()=>setFlt("in")}>Entradas</button>
-        <button type="button" className={flt==="out"?"active":""} onClick={()=>setFlt("out")}>Saídas</button>
-      </div>
-    </div>
-    {(()=>{ let prev=null; return shown.map(x=>{
-      const k=String(x.date||"").slice(0,10);
-      const head = k!==prev ? <div className="txDayHead" key={"h"+x.id}>{dayLabel(x.date)}</div> : null;
-      prev=k;
-      return [head, <div className="transaction" key={x.id}><div className="txMain"><span className={"txDot "+(x.type==="in"?"in":"out")}>{x.type==="in"?<ArrowUp size={15}/>:<ArrowDown size={15}/>}</span>{(()=>{ const d = x.pluggy_transaction_id ? dmap[x.pluggy_transaction_id] : null; return <div><b>{x.desc}{d&&d.status==="PENDING" && <em className="txPending">Pendente</em>}</b><small>{x.cat||"Sem categoria"} · {formatTxDate(x.date)}{x.source==="pluggy" && " · importado do banco"}</small>
-        {d && (d.payment_method||d.counterparty_name||(d.merchant_name&&d.merchant_name!==x.desc)||d.reason) && <div className="txDetail">
-          {d.payment_method && <span className="txChip">{payMethodLabel(d.payment_method)}</span>}
-          {d.counterparty_name && <span className="txWho">{x.type==="in"?"de ":"para "}{d.counterparty_name}</span>}
-          {d.merchant_name && d.merchant_name!==x.desc && <span className="txWho">{d.merchant_name}</span>}
-          {d.reason && <span className="txReason">“{d.reason}”</span>}
-        </div>}
-      </div>; })()}</div><strong className={x.type==="in"?"positive":"negative"}>{x.type==="in"?"+":"-"} {money(x.value)}</strong><button onClick={()=>onDelete(x.id)}><Trash2 size={16}/></button></div>];
-    }); })()}
-    {shown.length===0 && <p className="emptyHint">{data.length===0 ? "Nenhuma movimentação por aqui ainda." : "Nada encontrado com esse filtro."}</p>}
-    {cloud && <button className="ghost" style={{marginTop:10}} disabled={loadingAny} onClick={loadOlder}>{loadingAny ? "Carregando..." : `Carregar ${olderLabel}`}</button>}
-    </div>
+    <Suspense fallback={null}><TxExplorer entity={entity} fin={fin} session={session} details={details}/></Suspense>
   </div>
 }
 

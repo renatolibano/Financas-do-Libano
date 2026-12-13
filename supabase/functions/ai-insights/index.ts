@@ -58,7 +58,7 @@ Deno.serve(async (req) => {
     const s = await req.json();
     const brl = (v: unknown) => `R$ ${(Number(v) || 0).toFixed(2).replace(".", ",")}`;
 
-    const prompt = `Aqui está um resumo financeiro de um usuário do app Libano:
+    const legacyPrompt = `Aqui está um resumo financeiro de um usuário do app Libano:
 
 - Saldo atual: ${brl(s.balance)}
 - Receitas do período: ${brl(s.income)}
@@ -70,6 +70,24 @@ Deno.serve(async (req) => {
 - Últimas movimentações: ${JSON.stringify(s.recentTransactions || [])}
 
 Escreva uma análise curta (no máximo 3 parágrafos curtos, em português do Brasil, tom direto e acolhedor) sobre a situação financeira: destaque padrões de gasto, o peso dos fixos, dívidas e cartão em relação às receitas, e uma sugestão prática pros próximos dias. Não invente valores, categorias ou movimentações que não foram fornecidos. Não use markdown, apenas texto corrido.`;
+
+    // Modo "análise" (central financeira): o app manda um tópico e um resumo de números REAIS do usuário.
+    // Se vier sem tópico, continua exatamente como antes (resumo curto do dashboard).
+    const TOPICS: Record<string, string> = {
+      gastos: "Resuma os gastos do mês: onde o dinheiro foi, quais categorias pesam mais e o resultado do mês.",
+      habitos: "Compare o mês com o anterior: aponte categorias que aumentaram ou diminuíram e o que mudou nos hábitos, sem julgar.",
+      comparar: "Compare os meses informados (receitas, despesas, resultado e categorias) e descreva a tendência.",
+      situacao: "Explique a situação financeira atual em linguagem simples: saldo, resultado do mês, dívidas e patrimônio. Destaque pontos de atenção.",
+      dividas: "Resuma as dívidas: total, parcelas mensais, quais têm juros mais altos e uma ordem possível de prioridade (como opção, não ordem).",
+      patrimonio: "Analise a evolução do patrimônio líquido, o que o compõe e o que mudou entre os meses informados.",
+      projecoes: "Explique o que as projeções do cenário significam, deixando claro que são hipóteses com taxas informadas pelo usuário e não garantias.",
+    };
+    let analysisPrompt: string | null = null;
+    if (typeof s.topic === "string" && TOPICS[s.topic]) {
+      const data = JSON.stringify(s.data ?? {}).slice(0, 12000);
+      analysisPrompt = `Dados reais do usuário no app Libano (JSON, valores em reais):\n${data}\n\nTarefa: ${TOPICS[s.topic]}\n\nRegras: use SOMENTE os dados acima; se faltar informação, diga que não há dados; não invente movimentações, saldos, cotações nem rentabilidades; projeções são hipóteses, nunca garantias; no máximo 4 parágrafos curtos, em português do Brasil, tom direto e acolhedor.`;
+    }
+    const prompt = analysisPrompt ?? legacyPrompt;
 
     const aiRes = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,

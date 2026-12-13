@@ -1771,3 +1771,284 @@ create unique index if not exists workout_day_notes_user_plan_day on workout_day
 
 -- Atualização: Conquistas favoritas.
 alter table achievements add column if not exists favorite boolean not null default false;
+
+-- =====================================================================
+-- Atualização: CENTRAL FINANCEIRA (aba Finanças)
+-- Totalmente aditiva e idempotente: não apaga nem altera nenhum dado existente.
+-- Pode rodar este bloco (ou o schema.sql inteiro) mais de uma vez sem erro.
+-- =====================================================================
+
+-- 1) Contas e cartões cadastrados à mão (os saldos vindos do banco continuam em bank_accounts).
+create table if not exists fin_accounts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  kind text not null default 'bank' check (kind in ('bank','cash','wallet','investment','reserve','credit_card','other')),
+  institution text,
+  initial_balance numeric not null default 0,
+  credit_limit numeric,                -- só cartão de crédito
+  closing_day int check (closing_day between 1 and 31),   -- só cartão: dia de fechamento da fatura
+  due_day int check (due_day between 1 and 31),           -- só cartão: dia de vencimento da fatura
+  pay_account_id uuid references fin_accounts(id) on delete set null, -- conta que costuma pagar a fatura
+  color text,
+  archived boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+-- 2) Investimentos cadastrados à mão + histórico de aportes/retiradas/rendimentos/taxas/valores.
+create table if not exists investments (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  institution text,
+  asset_class text not null default 'outro' check (asset_class in ('tesouro','cdb','lci_lca','acoes','fii','etf','fundos','previdencia','cripto','outro')),
+  quantity numeric,
+  avg_price numeric,
+  invested numeric not null default 0,       -- total aportado (soma dos aportes)
+  current_value numeric not null default 0,  -- valor atual informado
+  applied_on date,
+  due_date date,
+  rate_label text,                            -- ex.: "110% do CDI", "IPCA + 6%"
+  data_source text not null default 'manual' check (data_source in ('manual','estimated')),
+  value_updated_on date,
+  notes text,
+  active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create table if not exists investment_moves (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  investment_id uuid not null references investments(id) on delete cascade,
+  date date not null default current_date,
+  kind text not null check (kind in ('aporte','retirada','rendimento','taxa','valor')),
+  amount numeric not null default 0,
+  quantity numeric,
+  price numeric,
+  value_after numeric,                        -- valor atual do ativo logo depois deste registro
+  notes text,
+  created_at timestamptz not null default now()
+);
+create index if not exists investment_moves_inv_idx on investment_moves(user_id, investment_id, date);
+
+-- 3) Patrimônio: bens, obrigações e fotografias mensais.
+create table if not exists fin_assets (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  kind text not null default 'outro' check (kind in ('imovel','veiculo','reserva','investimento','outro')),
+  value numeric not null default 0,
+  acquired_on date,
+  notes text,
+  updated_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+create table if not exists fin_liabilities (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  kind text not null default 'outro' check (kind in ('financiamento','emprestimo','outro')),
+  value numeric not null default 0,
+  notes text,
+  updated_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+create table if not exists net_worth_snapshots (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  month text not null,                        -- AAAA-MM
+  assets numeric not null default 0,
+  liabilities numeric not null default 0,
+  net numeric not null default 0,
+  breakdown jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  unique (user_id, month)
+);
+
+-- 4) Cenários de planejamento de longo prazo (projeções, não garantias).
+create table if not exists fin_scenarios (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  initial_wealth numeric not null default 0,
+  monthly_income numeric not null default 0,
+  monthly_expense numeric not null default 0,
+  monthly_contribution numeric not null default 0,
+  annual_return numeric not null default 0,   -- % ao ano (hipótese)
+  inflation numeric not null default 0,       -- % ao ano (estimada)
+  goal_amount numeric,
+  goal_years numeric,
+  index_contribution boolean not null default false, -- aporte corrigido pela inflação a cada ano
+  notes text,
+  created_at timestamptz not null default now()
+);
+alter table fin_scenarios add column if not exists index_contribution boolean not null default false;
+
+-- 5) Dívidas: campos extras (tudo opcional) + histórico de pagamentos.
+alter table debts add column if not exists institution text;
+alter table debts add column if not exists initial_amount numeric;       -- valor inicial contratado
+alter table debts add column if not exists current_balance numeric;      -- saldo devedor informado (vazio = total - pago)
+alter table debts add column if not exists interest_rate numeric;        -- taxa de juros (%)
+alter table debts add column if not exists rate_period text check (rate_period in ('month','year'));
+alter table debts add column if not exists cet numeric;                  -- custo efetivo total (% a.a.)
+alter table debts add column if not exists installments_total int;
+alter table debts add column if not exists installment_value numeric;
+alter table debts add column if not exists due_day int check (due_day between 1 and 31);
+alter table debts add column if not exists start_date date;
+alter table debts add column if not exists end_date date;
+alter table debts add column if not exists amortization text check (amortization in ('price','sac','outro'));
+alter table debts add column if not exists account_id uuid references fin_accounts(id) on delete set null;
+alter table debts add column if not exists notes text;
+
+create table if not exists debt_payments (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  debt_id uuid not null references debts(id) on delete cascade,
+  date date not null default current_date,
+  amount numeric not null,
+  balance_after numeric,
+  transaction_id uuid,                        -- movimentação (saída) gerada por este pagamento
+  notes text,
+  created_at timestamptz not null default now()
+);
+create index if not exists debt_payments_debt_idx on debt_payments(user_id, debt_id, date);
+
+-- 6) Movimentações: campos novos (linhas antigas continuam valendo: tipo "normal", status "pago").
+alter table transactions add column if not exists kind text not null default 'normal' check (kind in ('normal','transfer','card_payment'));
+alter table transactions add column if not exists status text not null default 'paid' check (status in ('paid','pending','scheduled'));
+alter table transactions add column if not exists account_id uuid references fin_accounts(id) on delete set null;     -- conta usada (origem, nas transferências)
+alter table transactions add column if not exists account_to_id uuid references fin_accounts(id) on delete set null;  -- destino da transferência (vazio = ativo fora das contas, ex.: investimento)
+alter table transactions add column if not exists card_id uuid references fin_accounts(id) on delete set null;        -- compra no cartão / pagamento de fatura
+alter table transactions add column if not exists invoice_ref text;                                                  -- fatura (AAAA-MM do vencimento) paga por um pagamento de fatura
+alter table transactions add column if not exists subcat text;
+alter table transactions add column if not exists payment_method text;
+alter table transactions add column if not exists tags jsonb not null default '[]'::jsonb;
+alter table transactions add column if not exists notes text;
+alter table transactions add column if not exists splits jsonb;                                                      -- [{cat, subcat, value}] quando dividida em categorias
+alter table transactions add column if not exists installment_group uuid;
+alter table transactions add column if not exists installment_no int;
+alter table transactions add column if not exists installment_total int;
+alter table transactions add column if not exists recurrence_key text;                                               -- "fixed:<id>:AAAA-MM-DD" — impede gerar a mesma ocorrência duas vezes
+alter table transactions add column if not exists debt_id uuid references debts(id) on delete set null;
+alter table transactions add column if not exists invest_id uuid references investments(id) on delete set null;
+alter table transactions add column if not exists attachment_path text;                                              -- comprovante (bucket fin_attachments)
+alter table transactions drop constraint if exists transactions_recurrence_key_unique;
+alter table transactions add constraint transactions_recurrence_key_unique unique (user_id, recurrence_key);
+create index if not exists transactions_user_date_idx on transactions(user_id, date);
+create index if not exists transactions_user_account_idx on transactions(user_id, account_id);
+create index if not exists transactions_user_card_idx on transactions(user_id, card_id) where card_id is not null;
+
+-- 7) Pagamentos fixos e recorrentes: frequência, vigência, conta e geração sem duplicar.
+alter table recurring_payments add column if not exists frequency text not null default 'monthly' check (frequency in ('weekly','biweekly','monthly','bimonthly','quarterly','semiannual','yearly'));
+alter table recurring_payments add column if not exists start_date date;
+alter table recurring_payments add column if not exists end_date date;
+alter table recurring_payments add column if not exists account_id uuid references fin_accounts(id) on delete set null;
+alter table recurring_payments add column if not exists card_id uuid references fin_accounts(id) on delete set null;
+alter table recurring_payments add column if not exists subcat text;
+alter table recurring_payments add column if not exists payment_method text;
+alter table recurring_payments add column if not exists skipped_keys jsonb not null default '[]'::jsonb;
+alter table fixed_payments add column if not exists cat text;
+alter table fixed_payments add column if not exists account_id uuid references fin_accounts(id) on delete set null;
+alter table fixed_payments add column if not exists card_id uuid references fin_accounts(id) on delete set null;
+alter table fixed_payments add column if not exists start_date date;
+alter table fixed_payments add column if not exists end_date date;
+alter table fixed_payments add column if not exists active boolean not null default true;
+alter table fixed_payments add column if not exists skipped_keys jsonb not null default '[]'::jsonb;
+
+-- 8) Segurança: cada pessoa só enxerga e altera as próprias linhas (RLS), igual às demais tabelas.
+alter table fin_accounts enable row level security;
+alter table investments enable row level security;
+alter table investment_moves enable row level security;
+alter table fin_assets enable row level security;
+alter table fin_liabilities enable row level security;
+alter table net_worth_snapshots enable row level security;
+alter table fin_scenarios enable row level security;
+alter table debt_payments enable row level security;
+do $$ declare t text; begin foreach t in array array['fin_accounts','investments','investment_moves','fin_assets','fin_liabilities','net_worth_snapshots','fin_scenarios','debt_payments'] loop
+ execute format('drop policy if exists "select_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "insert_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "update_own_%1$s" on %1$s',t);
+ execute format('drop policy if exists "delete_own_%1$s" on %1$s',t);
+ execute format('create policy "select_own_%1$s" on %1$s for select using(auth.uid()=user_id)',t);
+ execute format('create policy "insert_own_%1$s" on %1$s for insert with check(auth.uid()=user_id)',t);
+ execute format('create policy "update_own_%1$s" on %1$s for update using(auth.uid()=user_id)',t);
+ execute format('create policy "delete_own_%1$s" on %1$s for delete using(auth.uid()=user_id)',t);
+end loop; end $$;
+
+-- 9) Comprovantes das movimentações (bucket privado; cada pessoa só acessa a própria pasta).
+insert into storage.buckets (id, name, public)
+values ('fin_attachments', 'fin_attachments', false)
+on conflict (id) do nothing;
+
+drop policy if exists "select_own_fin_attachments" on storage.objects;
+drop policy if exists "insert_own_fin_attachments" on storage.objects;
+drop policy if exists "update_own_fin_attachments" on storage.objects;
+drop policy if exists "delete_own_fin_attachments" on storage.objects;
+create policy "select_own_fin_attachments" on storage.objects for select
+  using (bucket_id = 'fin_attachments' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "insert_own_fin_attachments" on storage.objects for insert
+  with check (bucket_id = 'fin_attachments' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "update_own_fin_attachments" on storage.objects for update
+  using (bucket_id = 'fin_attachments' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "delete_own_fin_attachments" on storage.objects for delete
+  using (bucket_id = 'fin_attachments' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- 10) Saldos calculados no banco (sem baixar todo o histórico).
+--   • Só entra no saldo o que está PAGO e que movimentou dinheiro de verdade:
+--       - compra no cartão (kind normal + card_id) NÃO mexe no saldo — só o pagamento da fatura mexe (evita contar 2x);
+--       - transferência entre contas próprias soma 0 no total (sai de uma, entra na outra);
+--       - transferência para fora das contas (ex.: aporte em investimento) tira dinheiro das contas.
+--   • get_transactions_balance(): efeito total das movimentações no dinheiro (mesma função que o app já usava).
+create or replace function get_transactions_balance()
+returns numeric
+language sql
+stable
+as $$
+  select coalesce(sum(case when type = 'in' then value else -value end), 0)
+  from transactions
+  where user_id = auth.uid()
+    and status = 'paid'
+    and not (kind = 'normal' and card_id is not null)
+    and not (kind = 'transfer' and account_to_id is not null);
+$$;
+
+--   • get_account_balances(): saldo de cada conta cadastrada (saldo inicial + movimentações) e,
+--     na linha com account_id vazio, o efeito das movimentações sem conta (as antigas e as do banco).
+create or replace function get_account_balances()
+returns table(account_id uuid, balance numeric)
+language sql
+stable
+as $$
+  with t as (
+    select * from transactions
+    where user_id = auth.uid()
+      and status = 'paid'
+      and not (kind = 'normal' and card_id is not null)
+  ),
+  moves as (
+    select t.account_id as acc, (case when t.type = 'in' then t.value else -t.value end) as delta from t
+    union all
+    select t.account_to_id as acc, t.value as delta from t where t.kind = 'transfer' and t.account_to_id is not null
+  ),
+  sums as (select acc, sum(delta) as s from moves group by acc)
+  select a.id as account_id, a.initial_balance + coalesce(s.s, 0) as balance
+  from fin_accounts a
+  left join sums s on s.acc = a.id
+  where a.user_id = auth.uid() and a.kind <> 'credit_card'
+  union all
+  select null::uuid as account_id, coalesce((select sm.s from sums sm where sm.acc is null), 0) as balance;
+$$;
+
+--   • get_card_balances(): por cartão, total de compras (parcelas futuras incluídas, pois ocupam o limite) e de faturas pagas.
+create or replace function get_card_balances()
+returns table(card_id uuid, purchases numeric, payments numeric)
+language sql
+stable
+as $$
+  select t.card_id,
+         coalesce(sum(case when t.kind = 'normal' then (case when t.type = 'out' then t.value else -t.value end) end), 0) as purchases,
+         coalesce(sum(case when t.kind = 'card_payment' and t.status = 'paid' then t.value end), 0) as payments
+  from transactions t
+  where t.user_id = auth.uid() and t.card_id is not null
+  group by t.card_id;
+$$;

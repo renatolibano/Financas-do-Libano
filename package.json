@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "postinstall": "node scripts/copy-pdf-wasm.mjs",
-    "build:android": "node scripts/build-android.mjs"
+    "build:android": "node scripts/build-android.mjs",
+    "test:financas": "node tests/test-finance-calc.mjs && node tests/test-finance-analysis.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^6.2.3",

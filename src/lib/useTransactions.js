@@ -3,6 +3,7 @@ import { supabase, cloudConfigured } from "./supabaseClient";
 import { useIdbPersistentState } from "./idbStorage";
 import { loadLocal, saveLocal } from "./storage";
 import { isOffline, isNetworkError, enqueue, newId, subscribeOutbox } from "./offlineQueue";
+import { cleanForDb } from "./cleanForDb";
 
 // "transactions" é a única tabela que cresce sem limite (é o extrato
 // financeiro completo, ano após ano) — por isso tem um hook próprio, em vez
@@ -129,18 +130,27 @@ export function useTransactions(session, initialData) {
   // Depois que as alterações feitas offline são enviadas, o saldo do banco pode ter mudado.
   useEffect(() => subscribeOutbox((ev) => { if (ev === "flushed") setBalanceVersion((v) => v + 1); }), []);
 
+  // Grava o cache local de um mês SÓ se esse mês já foi carregado por inteiro: um mês que só tem a linha recém-criada
+  // (ex.: parcela futura) não pode ser guardado como se estivesse completo, senão a próxima abertura mostraria o mês incompleto.
+  const persistMonth = useCallback((ym, rows) => {
+    if (loadedRef.current.has(ym)) saveLocal(monthCacheKey(userId, ym), { rows, ts: Date.now() });
+  }, [userId]);
+  const byCreatedDesc = (a, b) => String(b.created_at || "").localeCompare(String(a.created_at || ""));
+  // Coloca uma linha no mês dela (sem marcar o mês como carregado).
+  const placeRow = useCallback((row) => {
+    const ym = String(row.date || "").slice(0, 7);
+    setMonthsData((d) => {
+      const rows = [row, ...(d[ym] || []).filter((x) => x.id !== row.id)].sort(byCreatedDesc);
+      persistMonth(ym, rows);
+      return { ...d, [ym]: rows };
+    });
+  }, [persistMonth]);
+
   const add = useCallback(
     async (row) => {
       if (cloud) {
         const place = (inserted) => {
-          const ym = String(inserted.date || "").slice(0, 7);
-          loadedRef.current.add(ym);
-          setMonthsData((d) => {
-            const rows = [inserted, ...(d[ym] || [])];
-            saveLocal(monthCacheKey(userId, ym), { rows, ts: Date.now() });
-            return { ...d, [ym]: rows };
-          });
-          setLoadedMonths((s) => new Set(s).add(ym));
+          placeRow(inserted);
           setBalanceVersion((v) => v + 1);
           return inserted;
         };
@@ -169,7 +179,7 @@ export function useTransactions(session, initialData) {
         return item;
       }
     },
-    [cloud, userId, setLocalData]
+    [cloud, userId, setLocalData, placeRow]
   );
 
   const remove = useCallback(
@@ -180,7 +190,7 @@ export function useTransactions(session, initialData) {
             const next = {};
             for (const ym in d) {
               next[ym] = d[ym].filter((x) => x.id !== id);
-              saveLocal(monthCacheKey(userId, ym), { rows: next[ym], ts: Date.now() });
+              if (next[ym].length !== d[ym].length) persistMonth(ym, next[ym]);
             }
             return next;
           });
@@ -199,7 +209,79 @@ export function useTransactions(session, initialData) {
         setLocalData((d) => d.filter((x) => x.id !== id));
       }
     },
-    [cloud, userId, setLocalData]
+    [cloud, userId, setLocalData, persistMonth]
+  );
+
+  // Edita uma movimentação (ex.: confirmar um pagamento agendado, trocar conta/categoria/data). Funciona offline (fila).
+  const update = useCallback(
+    async (id, patch) => {
+      patch = cleanForDb(patch);
+      if (cloud) {
+        const applyLocal = () => {
+          setMonthsData((d) => {
+            let found = null;
+            const next = {};
+            for (const ym in d) next[ym] = d[ym].filter((x) => { if (x.id === id) { found = x; return false; } return true; });
+            if (!found) return d;
+            const merged = { ...found, ...patch };
+            const toYm = String(merged.date || "").slice(0, 7);
+            next[toYm] = [merged, ...(next[toYm] || [])].sort(byCreatedDesc);
+            for (const ym in next) persistMonth(ym, next[ym]);
+            return next;
+          });
+          setBalanceVersion((v) => v + 1);
+          return true;
+        };
+        const queueUpdate = () => { enqueue(userId, { kind: "update", table: "transactions", id, patch }); return applyLocal(); };
+        if (isOffline()) return queueUpdate();
+        const { data: updated, error } = await supabase.from("transactions").update(patch).eq("id", id).select("id").maybeSingle();
+        if (error) {
+          if (isNetworkError(error)) return queueUpdate();
+          console.error("Supabase update error:", error);
+          alert("Não foi possível atualizar: " + error.message);
+          return false;
+        }
+        if (!updated) { alert("Não foi possível atualizar: a movimentação não foi encontrada."); return false; }
+        return applyLocal();
+      } else {
+        setLocalData((d) => d.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+        return true;
+      }
+    },
+    [cloud, userId, setLocalData, persistMonth]
+  );
+
+  // Insere várias movimentações de uma vez (parcelamento, divisão, transferência). Offline: todas entram na fila.
+  const addMany = useCallback(
+    async (rowsIn) => {
+      const list = rowsIn.map((r) => cleanForDb(r));
+      if (!list.length) return [];
+      if (cloud) {
+        const queueAll = () => list.map((row) => {
+          const full = { ...row, id: row.id || newId(), user_id: userId };
+          enqueue(userId, { kind: "insert", table: "transactions", row: full });
+          const item = { ...full, created_at: new Date().toISOString() };
+          placeRow(item);
+          return item;
+        }).map((x) => { setBalanceVersion((v) => v + 1); return x; });
+        if (isOffline()) return queueAll();
+        const { data: inserted, error } = await supabase.from("transactions").insert(list.map((r) => ({ ...r, user_id: userId }))).select();
+        if (error) {
+          if (isNetworkError(error)) return queueAll();
+          console.error("Supabase insert error:", error);
+          alert("Não foi possível salvar: " + error.message);
+          return null;
+        }
+        (inserted || []).forEach(placeRow);
+        setBalanceVersion((v) => v + 1);
+        return inserted || [];
+      } else {
+        const items = list.map((r) => ({ id: Date.now() + Math.random(), ...r }));
+        setLocalData((d) => [...items, ...d]);
+        return items;
+      }
+    },
+    [cloud, userId, setLocalData, placeRow]
   );
 
   // Recarrega (forçado) todos os meses já vistos — usado depois de importar
@@ -213,5 +295,5 @@ export function useTransactions(session, initialData) {
     setBalanceVersion((v) => v + 1);
   }, [cloud, loadMonth]);
 
-  return { data, add, remove, loading, error, cloud, refresh, loadMonth, loadedMonths, loadingAny: loadingCount > 0, balanceVersion };
+  return { data, add, addMany, update, remove, loading, error, cloud, refresh, loadMonth, loadedMonths, loadingAny: loadingCount > 0, balanceVersion, userId };
 }

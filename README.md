@@ -86,6 +86,23 @@ Observações:
 - Rodar de novo o "Conectar banco" volta a sincronizar (dá pra usar isso como botão de atualizar); movimentações já importadas não duplicam.
 - Se quiser sincronização automática/periódica (sem precisar clicar), o próximo passo seria configurar um Webhook da Pluggy apontando pra uma função que chama a `pluggy-sync` sozinha — hoje a sincronização é sob demanda, pelo botão.
 
+## Central financeira (aba Finanças)
+
+A aba Finanças virou uma central completa, organizada em seções no menu: **Visão Geral** (painel com os indicadores), **Movimentações**, **Contas**, **Cartões**, **Pagamentos fixos**, **Recorrentes**, **Dívidas**, **Orçamento**, **Investimentos**, **Patrimônio**, **Planejamento**, **Fluxo de caixa** e **Análises**.
+
+**Para ativar (uma vez):** rode o `schema.sql` inteiro no SQL Editor do Supabase (ou só o arquivo `migracao-central-financeira.sql`). É aditivo e pode rodar mais de uma vez: não apaga nem altera dados existentes; as movimentações antigas continuam valendo (tipo "normal", status "pago", sem conta). Para as análises novas da IA, publique de novo a função: `supabase functions deploy ai-insights` (sem isso a IA continua funcionando como antes).
+
+Regras que mantêm os números certos:
+- **Transferências** entre contas próprias não são receita nem despesa; transferência para fora das contas (ex.: aporte em investimento) tira o dinheiro das contas sem virar despesa.
+- **Compra no cartão** é despesa na data da compra, mas só o **pagamento da fatura** tira dinheiro da conta (e não conta de novo como despesa). A fatura de cada compra depende do dia de fechamento do cartão.
+- **Parcelamentos** viram uma linha por parcela (centavos exatos, a última ajusta a diferença); as futuras ficam agendadas.
+- **Pagamentos fixos/recorrentes** geram movimentações *agendadas* (sem duplicar: cada ocorrência tem uma chave única, garantida também pelo banco). Você confirma — podendo ajustar o valor — ou pula. Excluir uma ocorrência gerada equivale a "pular".
+- **Dívidas**: cada pagamento registrado cria uma única movimentação, um item no histórico da dívida e atualiza o saldo devedor; excluir um desfaz os outros.
+- **Investimentos / projeções**: valores atuais são os que você informa (ou os importados do banco); o app não busca cotações. Projeções usam taxas hipotéticas suas e são sempre apresentadas como projeção, não garantia.
+- Comprovantes ficam num bucket privado (`fin_attachments`), por usuário. Tudo respeita o RLS: cada pessoa só vê os próprios dados. Alterações feitas sem internet entram na fila offline e sincronizam depois.
+
+Testes: `npm run test:financas` (cálculos) — os testes de tela usam `jsdom` (`npm i --no-save jsdom @testing-library/react @testing-library/dom` e `node tests/ui/run.mjs tests/ui/<arquivo>.test.jsx`).
+
 ## O que já funciona
 
 - Dashboard visual responsivo.
