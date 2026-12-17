@@ -147,6 +147,7 @@ function paginateUnits(units, ph, padTop, padBot) {
   let shift = 0, minPage = 0;
   for (const i of order) {
     const u = units[i];
+    if (u.free) { u.shift = 0; u.page = Math.max(0, Math.floor((u.top + u.bottom) / 2 / ph)); continue; } // fora do fluxo: não desloca nem é deslocada
     const t = u.top + shift;
     const h = Math.max(0, u.bottom - u.top);
     let k = Math.max(0, Math.floor((t + 0.01) / ph));
@@ -332,7 +333,10 @@ export async function downloadWordPdfVector({ pageEl, bodyEl, width, height, tit
     if (cl.contains("word-ink-layer")) { const r = el.getBoundingClientRect(); items.push({ k: "ink", el, x: X(r.left), y: Y(r.top), w: r.width / sc, h: r.height / sc }); return; }
     if (tag === "IMG") {
       const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return;
-      const unit = ctx.unit != null ? ctx.unit : newUnit(Y(r.top), Y(r.bottom), pendBreakBefore ? { breakBefore: true } : null); pendBreakBefore = false;
+      // imagem solta (à frente/atrás do texto, ex.: "Página inteira"): fora do fluxo, fica exatamente onde está na tela
+      const free = ctx.unit == null && (cl.contains("word-img-free") || cs.position === "absolute");
+      const unit = ctx.unit != null ? ctx.unit : newUnit(Y(r.top), Y(r.bottom), free ? { free: true } : pendBreakBefore ? { breakBefore: true } : null);
+      if (!free) pendBreakBefore = false;
       items.push({ k: "img", unit, el, x: X(r.left), y: Y(r.top), w: r.width / sc, h: r.height / sc, alpha: nctx.alpha }); return;
     }
     if (tag === "svg" || tag === "SVG" || tag === "CANVAS" || tag === "MATH" || tag === "math") {
