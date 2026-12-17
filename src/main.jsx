@@ -20904,11 +20904,18 @@ function useWordFormatting(bodyRef, onChange, pageRef, pageWidthCm, pageHeightPx
       }
       return x;
     };
+    // Texto do título com quebras de linha (<br>, <div>, <p>) virando espaço: "Capítulo I" + "O começo" => "Capítulo I O começo".
+    const tocText = (h) => {
+      const c = h.cloneNode(true);
+      c.querySelectorAll("br").forEach(b => b.replaceWith(" "));
+      c.querySelectorAll("div, p").forEach(b => b.append(" "));
+      return (c.textContent || "").replace(/\s+/g, " ").trim();
+    };
     const buildBody = () => headings.length
       ? headings.map(h => {
           const level = h.tagName === "H2" ? 2 : h.tagName === "H3" ? 3 : 1;
           const pg = pageOf(h);
-          return `<a class="word-toc-entry word-toc-level${level}" href="#${h.id}" data-pg="${pg}"><span class="t">${escHtml(h.textContent || "(sem texto)")}</span>${pg ? `<span class="l"></span><span class="p">${pg}</span>` : ""}</a>`;
+          return `<a class="word-toc-entry word-toc-level${level}" href="#${h.id}" data-pg="${pg}"><span class="t">${escHtml(tocText(h) || "(sem texto)")}</span>${pg ? `<span class="l"></span><span class="p">${pg}</span>` : ""}</a>`;
         }).join("")
       : '<p class="word-toc-empty">Nenhum título encontrado. Aplique Título 1, 2 ou 3 a algum parágrafo para o sumário aparecer aqui.</p>';
 

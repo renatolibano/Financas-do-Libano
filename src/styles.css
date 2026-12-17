@@ -3013,7 +3013,7 @@ h1{font-size:23px}
 .wordInkReplayBar{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:6px;padding:6px 10px;background:var(--bg-2,#1c2230);color:var(--text,#e8ecf4);border:1px solid var(--border,#2c3547);border-radius:10px;box-shadow:0 6px 24px #0008;font-size:12px}
 .wordInkReplayBar button{display:grid;place-items:center;width:28px;height:28px;border-radius:6px;border:0;background:transparent;color:inherit;cursor:pointer}
 .wordInkReplayBar button:hover{background:var(--hover,#ffffff1a)}
-@media print{.wordInkCapture,.wordInkReplayLayer,.wordInkReplayBar{display:none!important}.word-ink-layer{visibility:visible!important}}
+@media print{.word-toc-refresh{display:none!important}.wordInkCapture,.wordInkReplayLayer,.wordInkReplayBar{display:none!important}.word-ink-layer{visibility:visible!important}}
 
 /* ===== Músicas (Área de Lazer) ===== */
 .muPlayerBox{position:fixed;left:-1000px;top:0;width:200px;height:200px;overflow:hidden;pointer-events:none}

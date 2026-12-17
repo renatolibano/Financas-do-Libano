@@ -284,7 +284,14 @@ export async function downloadWordPdfVector({ pageEl, bodyEl, width, height, tit
         if (deco.s) items.push({ k: "ln", unit, x0, x1, y: base - fs.size * 0.3, th, col: deco.s, alpha: ctx.alpha });
         if (deco.o) items.push({ k: "ln", unit, x0, x1, y: Y(first.top), th, col: deco.o, alpha: ctx.alpha });
       }
-      if (link) items.push({ k: "lk", unit, x: x0, y: Y(first.top), w: x1 - x0, h: (last.bottom - first.top) / sc, url: link.href });
+      if (link) {
+        const raw = link.getAttribute("href") || "";
+        if (raw.charAt(0) === "#") { // link interno (sumário, referência cruzada, índice): vai para a página do alvo, não para o endereço do app
+          let tgt = null;
+          try { tgt = raw.length > 1 ? bodyEl.querySelector("#" + CSS.escape(decodeURIComponent(raw.slice(1)))) : null; } catch (e) { tgt = null; }
+          if (tgt) items.push({ k: "lk", unit, x: x0, y: Y(first.top), w: x1 - x0, h: (last.bottom - first.top) / sc, dest: Y(tgt.getBoundingClientRect().top) });
+        } else items.push({ k: "lk", unit, x: x0, y: Y(first.top), w: x1 - x0, h: (last.bottom - first.top) / sc, url: link.href });
+      }
       line = [];
     };
     for (const w of words) {
@@ -319,7 +326,7 @@ export async function downloadWordPdfVector({ pageEl, bodyEl, width, height, tit
     if (el.nodeType === 3) { collectText(el, ctx); return; }
     if (el.nodeType !== 1 || SKIP_TAGS.has(el.tagName)) return;
     const cl = el.classList;
-    if (cl.contains("word-page-meta") || bandClass.test(el.className || "") || cl.contains("wordGapLayer") || cl.contains("wordMarksLayer")) return;
+    if (cl.contains("word-toc-refresh") || cl.contains("word-page-meta") || bandClass.test(el.className || "") || cl.contains("wordGapLayer") || cl.contains("wordMarksLayer")) return;
     const cs = styleOf(el);
     if (cs.display === "none" || cs.visibility === "hidden" && !el.querySelector("*")) return;
     const op = parseFloat(cs.opacity);
@@ -624,6 +631,13 @@ export async function downloadWordPdfVector({ pageEl, bodyEl, width, height, tit
 
   const pageOps = Array.from({ length: nPages }, () => []);
   const clampPage = (p) => Math.min(nPages - 1, Math.max(0, p));
+  const destOf = (yBody) => { // posição do alvo (coordenada do corpo) -> página e y dentro da página, já paginado
+    let best = null;
+    for (const u of units) { if (u.after || u.free || u.page == null) continue; if (u.bottom > yBody + 0.5 && (best == null || u.top < best.top)) best = u; }
+    if (!best) return null;
+    const p = clampPage(best.page);
+    return { p, y: Math.max(0, best.top + best.shift - p * ph - 4) };
+  };
   const place = (it) => {
     const u = units[it.unit];
     const p = clampPage(u.page), off = u.shift - p * ph;
@@ -685,7 +699,8 @@ export async function downloadWordPdfVector({ pageEl, bodyEl, width, height, tit
       } else if (op.t === "ln") {
         setAlpha(it.alpha); fill(it.col); pdf.rect(it.x0, it.y + op.off, it.x1 - it.x0, it.th, "F");
       } else if (op.t === "lk") {
-        pdf.link(it.x, it.y + op.off, it.w, it.h, { url: it.url });
+        if (it.dest != null) { const d = destOf(it.dest); if (d) pdf.link(it.x, it.y + op.off, it.w, it.h, { pageNumber: d.p + 1, magFactor: "XYZ", top: d.y }); }
+        else pdf.link(it.x, it.y + op.off, it.w, it.h, { url: it.url });
       } else if (op.t === "img" || op.t === "ras") {
         if (!it.data) continue;
         setAlpha(it.alpha);
