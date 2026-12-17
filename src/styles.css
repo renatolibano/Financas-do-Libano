@@ -638,6 +638,7 @@ h1{font-size:23px}
 
 .pdfPageWrap{position:relative;line-height:0}
 .pdfPageWrap .readerCanvas{display:block}
+.bookReaderModal .readerCanvas:not(.readerCanvasNight){filter:contrast(1.25)}
 .pdfPageWrapPenMode{touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 
 /* Camada de texto selecionável do pdf.js, alinhada exatamente sobre o canvas */

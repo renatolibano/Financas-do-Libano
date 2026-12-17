@@ -5017,8 +5017,9 @@ function PdfReader({ book, onClose, onProgress, onNotesChange, onFavoritesChange
       const dpr = Math.min(3, window.devicePixelRatio || 1, Math.sqrt(16e6 / Math.max(1, viewport.width * viewport.height)));
       canvas.width = Math.floor(viewport.width * dpr);
       canvas.height = Math.floor(viewport.height * dpr);
-      canvas.style.width = Math.floor(viewport.width) + "px";
-      canvas.style.height = Math.floor(viewport.height) + "px";
+      // tamanho CSS = pixels do canvas / dpr: cada pixel do canvas cai em 1 pixel real da tela (sem reamostragem, que deixa o texto fraco/borrado)
+      canvas.style.width = (canvas.width / dpr) + "px";
+      canvas.style.height = (canvas.height / dpr) + "px";
       const pa = pinchAnchorRef.current;
       if (pa) {
         pinchAnchorRef.current = null;
