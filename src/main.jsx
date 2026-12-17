@@ -20870,8 +20870,10 @@ function useWordFormatting(bodyRef, onChange, pageRef, pageWidthCm, pageHeightPx
   const collectHeadings = () => {
     const el = bodyRef.current;
     if (!el) return [];
-    return Array.from(el.querySelectorAll(":scope > h1, :scope > h2, :scope > h3"));
+    // "Citação Intensa" (blockquote centralizado com linhas em cima e embaixo) também conta como título (nível 1).
+    return Array.from(el.querySelectorAll(":scope > h1, :scope > h2, :scope > h3, :scope > blockquote")).filter(h => h.tagName !== "BLOCKQUOTE" || (isIntenseQuote(h) && (h.textContent || "").trim()));
   };
+  const isIntenseQuote = (b) => b.dataset.wstyle === "quoteintense" || (!!b.style.borderTop && !!b.style.borderBottom && b.style.textAlign === "center");
   const insertTOC = () => {
     const el = bodyRef.current;
     if (!el) return;
@@ -20904,7 +20906,7 @@ function useWordFormatting(bodyRef, onChange, pageRef, pageWidthCm, pageHeightPx
     };
     const buildBody = () => headings.length
       ? headings.map(h => {
-          const level = h.tagName === "H1" ? 1 : h.tagName === "H2" ? 2 : 3;
+          const level = h.tagName === "H2" ? 2 : h.tagName === "H3" ? 3 : 1;
           const pg = pageOf(h);
           return `<a class="word-toc-entry word-toc-level${level}" href="#${h.id}" data-pg="${pg}"><span class="t">${escHtml(h.textContent || "(sem texto)")}</span>${pg ? `<span class="l"></span><span class="p">${pg}</span>` : ""}</a>`;
         }).join("")
@@ -25622,6 +25624,7 @@ function WordEditor({ doc, onClose, onSave, onNew, onOpenFile, onSaveAs, docsLis
     if (block && el.contains(block)) {
       ["fontFamily", "background", "padding", "borderRadius", "fontSize", "whiteSpace", "fontStyle", "color", "borderTop", "borderBottom", "borderLeft", "textAlign", "margin", "marginLeft", "textIndent", "letterSpacing"].forEach(k => { block.style[k] = ""; });
       Object.assign(block.style, st.css);
+      if (key === "quoteintense") block.dataset.wstyle = key; else delete block.dataset.wstyle;
       if (st.text && !(block.textContent || "").trim()) block.textContent = st.text;
     }
     handleBodyInput();
