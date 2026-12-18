@@ -4,7 +4,7 @@ import { supabase, cloudConfigured } from "../lib/supabaseClient";
 import { formatTxDate } from "../lib/format";
 import { Modal, Field, StatCard, LineChart, Badge, fmt, compact } from "./ui";
 import { useTxRows } from "./data";
-import { accountDelta, balanceSeriesBackward, todayISO, addMonths, monthStart, ymOf, labelYM, num, sortTransactions, statusOf, txISO } from "./calc";
+import { accountDelta, balanceSeriesBackward, todayISO, addMonths, monthStart, ymOf, labelYM, num, sortTransactions, statusOf, txISO, bankSubtypeLabel } from "./calc";
 import "./finance.css";
 
 export const ACCOUNT_KINDS = {
@@ -130,7 +130,7 @@ export default function Contas({ tx, fin }) {
               <button type="button" className="finIconBtn" title="Arquivar" onClick={() => fin.accounts.update(a.id, { archived: true })}><Archive size={15} /></button>
             </div>
           ))}
-          {bank.map((a) => <div key={a.id}><div className="finGrow"><b>{a.name || "Conta"}</b><small>{a.institution_name} · <Badge tone="info">Importada do banco</Badge></small></div><span className="finAmt">{fmt(Number(a.balance) || 0, hide)}</span></div>)}
+          {bank.map((a) => <div key={a.id}><div className="finGrow"><b>{a.name || "Conta"}</b><small>{a.institution_name}{bankSubtypeLabel(a.subtype) ? " · " + bankSubtypeLabel(a.subtype) : ""} · <Badge tone="info">Importada do banco</Badge></small></div><span className="finAmt">{fmt(Number(a.balance) || 0, hide)}</span></div>)}
           {!fin.bank.accounts.some((a) => a.type === "BANK") && fin.bal.ok && fin.bal.unassigned !== 0 && (
             <div><div className="finGrow"><b>Movimentações sem conta</b><small>Lançamentos antigos que não têm conta escolhida (entram no saldo total)</small></div><span className="finAmt">{fmt(fin.bal.unassigned, hide)}</span></div>
           )}

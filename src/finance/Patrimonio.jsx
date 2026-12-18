@@ -3,6 +3,7 @@ import { Scale, TrendingUp, TrendingDown, Plus, Pencil, Trash2 } from "lucide-re
 import { supabase } from "../lib/supabaseClient";
 import { Modal, Field, StatCard, Donut, LineChart, Badge, fmt, pct1, FIN_PALETTE } from "./ui";
 import { useNetWorth } from "./summary";
+import Poupanca from "./Poupanca";
 import { ASSET_KINDS, LIABILITY_KINDS, needsSnapshot, netWorthSeries, todayISO, ymOf, labelYM, num, r2, monthEnd } from "./calc";
 import "./finance.css";
 
@@ -59,7 +60,7 @@ function BackfillModal({ onSave, onClose }) {
   );
 }
 
-export default function Patrimonio({ session, fin }) {
+export default function Patrimonio({ session, fin, tx }) {
   const hide = fin.hideValues, today = todayISO(), curMonth = ymOf(today);
   const nw = useNetWorth(fin);
   const snaps = fin.snapshots;
@@ -102,6 +103,7 @@ export default function Patrimonio({ session, fin }) {
         <StatCard title="Passivos" value={fmt(nw.liabilities, hide)} icon={<TrendingDown />} tone="neg" />
         <StatCard title="Patrimônio líquido" value={fmt(nw.net, hide)} icon={<Scale />} big tone={nw.net >= 0 ? "pos" : "neg"} sub={delta != null ? `${delta >= 0 ? "▲" : "▼"} ${fmt(Math.abs(delta), hide)} vs. ${labelYM(prev.month)}` : "Patrimônio líquido = ativos − passivos"} />
       </div>
+      <Poupanca fin={fin} tx={tx} />
       <div className="panel">
         <div className="panelTitle"><h2>Evolução do patrimônio</h2><button type="button" onClick={() => setBackfill(true)}>+ Mês anterior</button></div>
         {series.length > 1
@@ -113,7 +115,7 @@ export default function Patrimonio({ session, fin }) {
         <div className="panel"><div className="panelTitle"><h2>Ativos</h2><button type="button" onClick={() => setForm({ group: "assets" })}><Plus size={12} /> Bem / ativo</button></div>
           {assetsItems.length > 0 && <Donut items={assetsItems.filter((i) => i.value > 0).map((i, k) => ({ label: i.label, value: i.value, color: FIN_PALETTE[k % FIN_PALETTE.length] }))} center={fmt(nw.assets, hide).replace("R$ ", "")} />}
           <div className="finList" style={{ marginTop: 10 }}>
-            {assetsItems.map((i) => <div key={i.key}><div className="finGrow"><b>{i.label}</b>{(i.key === "contas" || i.key === "investimentos") && <small>calculado automaticamente</small>}</div><span className="finAmt">{fmt(i.value, hide)}</span></div>)}
+            {assetsItems.map((i) => <div key={i.key}><div className="finGrow"><b>{i.label}</b>{(i.key === "contas" || i.key === "poupanca" || i.key === "investimentos") && <small>calculado automaticamente</small>}</div><span className="finAmt">{fmt(i.value, hide)}</span></div>)}
           </div>
           <h3 className="finSection">Bens cadastrados</h3>
           <div className="finList">

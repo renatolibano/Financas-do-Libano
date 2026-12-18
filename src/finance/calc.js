@@ -480,6 +480,15 @@ export const ASSET_CLASSES = {
   tesouro: "Tesouro Direto", cdb: "CDB", lci_lca: "LCI / LCA", acoes: "Ações", fii: "Fundos imobiliários (FIIs)", etf: "ETFs",
   fundos: "Fundos de investimento", previdencia: "Previdência privada", cripto: "Criptomoedas", outro: "Outros",
 };
+// Rótulo do tipo de conta informado pelo banco (Pluggy): conta corrente ou poupança.
+export function bankSubtypeLabel(subtype) {
+  const k = String(subtype || "").toUpperCase();
+  if (k === "SAVINGS_ACCOUNT") return "Poupança";
+  if (k === "CHECKING_ACCOUNT") return "Conta corrente";
+  return "";
+}
+// Contas importadas do banco que são poupança.
+export const savingsAccounts = (bankAccounts) => (bankAccounts || []).filter((a) => a.type === "BANK" && String(a.subtype || "").toUpperCase() === "SAVINGS_ACCOUNT");
 // Classe a partir do tipo/subtipo que o banco (Pluggy) informa — só classifica, nunca inventa valores.
 export function assetClassOfPluggy(kind, subtype) {
   const k = `${kind || ""} ${subtype || ""}`.toUpperCase();
@@ -572,10 +581,11 @@ export const ASSET_KINDS = { imovel: "Imóvel", veiculo: "Veículo", reserva: "R
 export const LIABILITY_KINDS = { financiamento: "Financiamento", emprestimo: "Empréstimo", outro: "Outra obrigação" };
 // Patrimônio líquido = ativos − passivos. Cada item entra UMA vez:
 //  contas (saldo) + investimentos (cadastrados/importados) + bens cadastrados  |  dívidas + faturas de cartão em aberto + obrigações cadastradas.
-export function computeNetWorth({ cash = 0, investments = 0, assets = [], debts = 0, cards = 0, liabilities = [] }) {
+export function computeNetWorth({ cash = 0, savings = 0, investments = 0, assets = [], debts = 0, cards = 0, liabilities = [] }) {
   const items = [];
   const push = (group, key, label, value) => { if (Math.abs(value) > 0.004) items.push({ group, key, label, value: r2(value) }); };
   push("assets", "contas", "Contas e dinheiro", cash);
+  push("assets", "poupanca", "Poupança", savings);
   push("assets", "investimentos", "Investimentos", investments);
   const byKind = {};
   assets.forEach((a) => { byKind[a.kind || "outro"] = (byKind[a.kind || "outro"] || 0) + num(a.value); });

@@ -597,7 +597,7 @@ end loop; end $$;
 alter table study_goals add column if not exists start_date date;
 alter table study_goals add column if not exists failed_at date;
 alter table study_goals drop constraint if exists study_goals_mode_check;
-alter table study_goals add constraint study_goals_mode_check check (mode in ('percent','count','dias','diaria'));
+alter table study_goals add constraint study_goals_mode_check check (mode in ('percent','count','dias','diaria','progressao'));
 alter table study_goals drop constraint if exists study_goals_status_check;
 alter table study_goals add constraint study_goals_status_check check (status in ('andamento','concluida','pausada','falhou'));
 
@@ -1357,7 +1357,7 @@ alter table notes add column if not exists locked boolean not null default false
 -- quando a data muda); daily_notify_time é o horário (HH:MM) em que o app
 -- começa a avisar que a meta do dia ainda não foi cumprida.
 alter table study_goals drop constraint if exists study_goals_mode_check;
-alter table study_goals add constraint study_goals_mode_check check (mode in ('percent','count','dias','diaria'));
+alter table study_goals add constraint study_goals_mode_check check (mode in ('percent','count','dias','diaria','progressao'));
 alter table study_goals drop constraint if exists study_goals_link_source_check;
 alter table study_goals add constraint study_goals_link_source_check check (link_source in ('none','estudo','livro','flashcards','audiolivro'));
 alter table study_goals add column if not exists daily_unit text check (daily_unit in ('paginas','minutos'));

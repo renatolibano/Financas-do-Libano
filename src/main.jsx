@@ -43,7 +43,7 @@ import { createInviteCode, acceptInviteCode, getMyPartners } from "./lib/partner
 import { useEntity } from "./lib/useEntity";
 import { useTransactions } from "./lib/useTransactions";
 import { useFinanceBalances } from "./finance/data";
-import { incomeExpense, expenseByCategory, isOperating, debtRemainingOf } from "./finance/calc";
+import { incomeExpense, expenseByCategory, isOperating, debtRemainingOf, bankSubtypeLabel } from "./finance/calc";
 const FinPages = lazy(() => import("./finance/pages"));
 const TxExplorer = lazy(() => import("./finance/Movimentacoes"));
 const FinCards = lazy(() => import("./finance/Cartoes"));
@@ -1910,7 +1910,7 @@ function BankAccountsPanel({accounts, hideValues, details=[], accountDetails=[]}
   return <div className="panel bankPanel">
     <div className="panelTitle"><h2>Contas conectadas</h2><span>{last ? "Atualizado "+timeAgo(last) : ""}</span></div>
     {banks.map(a=>{ const x=extraOf(a), lim=Number(x&&x.overdraft_limit)||0, used=Math.max(0,Number(x&&x.overdraft_used)||0), pct=lim>0?Math.min(100,used/lim*100):0;
-      return <div className="bankRow" key={a.id}><span className="txDot in"><Landmark size={15}/></span><div className="bankRowInfo"><b>{a.name||"Conta"}</b><small>{a.institution_name}</small>
+      return <div className="bankRow" key={a.id}><span className="txDot in"><Landmark size={15}/></span><div className="bankRowInfo"><b>{a.name||"Conta"}</b><small>{a.institution_name}{bankSubtypeLabel(a.subtype)?" · "+bankSubtypeLabel(a.subtype):""}</small>
         {lim>0 && <div className="odBox" title="Cheque especial">
           <div className="odTop"><span>Cheque especial</span><b className={used>0?"neg":""}>{used>0?`usando ${maskMoney(used,hideValues)} de ${maskMoney(lim,hideValues)}`:`limite ${maskMoney(lim,hideValues)} · sem uso`}</b></div>
           <div className="odBar"><i className={pct>=60?"hot":pct>0?"warm":""} style={{width:Math.max(used>0?4:0,Math.round(pct))+"%"}}/></div>
