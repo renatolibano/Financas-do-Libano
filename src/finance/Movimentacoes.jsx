@@ -13,7 +13,7 @@ import {
 import "./finance.css";
 
 const METHODS = ["Pix", "Débito", "Crédito", "Dinheiro", "Boleto", "Transferência", "Outro"];
-const DEFAULT_CATS = ["Alimentação", "Moradia", "Transporte", "Saúde", "Educação", "Lazer", "Compras", "Assinaturas", "Contas", "Dívidas", "Salário", "Outros"];
+const DEFAULT_CATS = ["Alimentação", "Moradia", "Transporte", "Saúde", "Educação", "Grêmio", "Lazer", "Compras", "Assinaturas", "Contas", "Dívidas", "Salário", "Outros"];
 const PAY_LABEL = { PIX: "Pix", TED: "TED", DOC: "DOC", BOLETO: "Boleto", TRANSFER: "Transferência", TRANSFERENCIA: "Transferência", CARD: "Cartão", DEBIT: "Débito", CREDIT: "Crédito", DEBIT_CARD: "Débito", CREDIT_CARD: "Crédito", WITHDRAWAL: "Saque", DEPOSIT: "Depósito", FEE: "Tarifa", TARIFA: "Tarifa" };
 const payLabel = (m) => { const k = String(m || "").toUpperCase().replace(/\s+/g, "_"); const t = String(m || "").replace(/_/g, " ").toLowerCase(); return PAY_LABEL[k] || t.charAt(0).toUpperCase() + t.slice(1); };
 

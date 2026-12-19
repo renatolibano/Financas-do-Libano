@@ -9,7 +9,7 @@ import { ConfirmModal } from "./Movimentacoes";
 import { normalizeSchedule, occurrencesOf, scheduleKey, FREQUENCIES, todayISO, addDays, addMonths, monthStart, monthEnd, ymOf, num, diffDays, kindOf, statusOf, upcomingOccurrences } from "./calc";
 import "./finance.css";
 
-const DEFAULT_CATS = ["Assinaturas", "Moradia", "Contas fixas", "Educação", "Saúde", "Transporte", "Salário", "Outros"];
+const DEFAULT_CATS = ["Assinaturas", "Moradia", "Contas fixas", "Educação", "Grêmio", "Saúde", "Transporte", "Salário", "Outros"];
 
 // ---------- cadastro (fixo ou recorrente) ----------
 export function ScheduleFormModal({ source, entity, item, fin, tx, onClose }) {
