@@ -145,7 +145,7 @@ export function BarChart({ series, labels, height = 190, format = compact }) {
   );
 }
 
-export function Donut({ items, size = 170, center }) {
+export function Donut({ items, size = 170, center, legend = true }) {
   const total = items.reduce((a, b) => a + Math.max(0, b.value), 0);
   if (!(total > 0)) return <p className="emptyHint">Sem dados para o gráfico.</p>;
   const R = 62, C = 2 * Math.PI * R;
@@ -161,9 +161,9 @@ export function Donut({ items, size = 170, center }) {
         })}
         {center && <text x="80" y="84" textAnchor="middle" className="finDonutCenter">{center}</text>}
       </svg>
-      <ul className="finLegend">
+      {legend && <ul className="finLegend">
         {items.filter((i) => i.value > 0).map((it, i) => <li key={i}><i style={{ background: it.color }} />{it.label}<b>{((it.value / total) * 100).toFixed(1).replace(".", ",")}%</b></li>)}
-      </ul>
+      </ul>}
     </div>
   );
 }

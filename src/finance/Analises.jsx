@@ -1,11 +1,31 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Sparkles, TrendingUp, TrendingDown, PiggyBank, Percent } from "lucide-react";
-import { StatCard, MonthNav, BarChart, LineChart, Badge, fmt, pct1, compact } from "./ui";
+import { StatCard, MonthNav, BarChart, LineChart, Donut, Tabs, Badge, fmt, pct1, compact, FIN_PALETTE } from "./ui";
 import { useNetWorth } from "./summary";
 import { monthSummary, lastMonths, buildAnalysisData, AI_TOPICS } from "./analysis";
 import { askFinanceAI } from "./ai";
-import { categoryChanges, projectScenario, debtRemainingOf, addMonthsYM, labelYM, ymOf, todayISO, netWorthSeries, num, r2 } from "./calc";
+import { categoryChanges, incomeByCategory, rowsOfMonth, projectScenario, debtRemainingOf, addMonthsYM, labelYM, ymOf, todayISO, netWorthSeries, num, r2 } from "./calc";
 import "./finance.css";
+
+
+// Distribuição do mês por categoria (despesas ou receitas): rosca + lista com valor e porcentagem.
+function CategoryBreakdown({ exp, inc, hide }) {
+  const [kind, setKind] = useState("exp");
+  const map = kind === "exp" ? exp : inc;
+  const items = Object.entries(map).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([cat, value], i) => ({ label: cat, value, color: FIN_PALETTE[i % FIN_PALETTE.length] }));
+  const total = items.reduce((a, b) => a + b.value, 0);
+  return (
+    <div className="panel" style={{ marginBottom: 16 }}>
+      <div className="panelTitle"><h2>{kind === "exp" ? "Despesas" : "Receitas"} por categoria</h2><Tabs tabs={[{ key: "exp", label: "Despesas" }, { key: "inc", label: "Receitas" }]} value={kind} onChange={setKind} /></div>
+      {items.length ? (<>
+        <div style={{ display: "flex", justifyContent: "center" }}><Donut items={items} legend={false} center={fmt(total, hide).replace("R$ ", "")} /></div>
+        <div className="finList" style={{ marginTop: 10 }}>
+          {items.map((it) => <div key={it.label}><i style={{ width: 10, height: 10, borderRadius: "50%", background: it.color, flex: "0 0 auto" }} /><div className="finGrow"><b>{it.label}</b><small>{pct1((it.value / total) * 100)}</small></div><span className={"finAmt " + (kind === "exp" ? "negative" : "positive")}>{fmt(it.value, hide)}</span></div>)}
+        </div>
+      </>) : <p className="emptyHint">Sem {kind === "exp" ? "despesas" : "receitas"} neste mês.</p>}
+    </div>
+  );
+}
 
 export default function Analises({ tx, fin }) {
   const hide = fin.hideValues, today = todayISO();
@@ -17,6 +37,7 @@ export default function Analises({ tx, fin }) {
   const months = useMemo(() => lastMonths(tx.data, ym, 6, today), [tx.data, ym, today]);
   const cur = months[5], prev = months[4];
   const ch = useMemo(() => categoryChanges(cur.byCat, prev.byCat), [cur, prev]);
+  const incByCat = useMemo(() => incomeByCategory(rowsOfMonth(tx.data, ym), today), [tx.data, ym, today]);
   const delta = (a, b) => (b ? ((a - b) / Math.abs(b)) * 100 : null);
   const debts = fin.debts.data.filter((d) => debtRemainingOf(d) > 0.005);
   const debtTotal = debts.reduce((a, d) => a + debtRemainingOf(d), 0), debtMonthly = debts.reduce((a, d) => a + num(d.installment_value), 0);
@@ -45,6 +66,7 @@ export default function Analises({ tx, fin }) {
         <StatCard title="Resultado do mês" value={fmt(cur.result, hide)} icon={<PiggyBank />} big tone={cur.result >= 0 ? "pos" : "neg"} />
         <StatCard title="Taxa de poupança" value={cur.savingsRate != null ? pct1(cur.savingsRate) : "—"} icon={<Percent />} sub="resultado ÷ receitas" />
       </div>
+      <CategoryBreakdown exp={cur.byCat} inc={incByCat} hide={hide} />
       <div className="finGrid2">
         <div className="panel"><div className="panelTitle"><h2>Receitas × despesas</h2><span>6 meses</span></div>
           <BarChart labels={months.map((m) => labelYM(m.ym))} series={[{ name: "Receitas", color: "#4ade80", values: months.map((m) => m.income) }, { name: "Despesas", color: "#ff6b6b", values: months.map((m) => m.expense) }]} height={180} format={compact} /></div>
