@@ -50,9 +50,11 @@ const FinCards = lazy(() => import("./finance/Cartoes"));
 const FinDebts = lazy(() => import("./finance/Dividas"));
 const FinBudget = lazy(() => import("./finance/Orcamento"));
 const FinOverview = lazy(() => import("./finance/Overview"));
+const FinMobile = lazy(() => import("./finance/MobileFinance"));
 const FinFixed = lazy(() => import("./finance/Pagamentos").then(m => ({default: m.FinFixed})));
 const FinRecurring = lazy(() => import("./finance/Pagamentos").then(m => ({default: m.FinRecurring})));
 import { clearLocal, usePersistentState, loadLocal, saveLocal, removeLocalKey } from "./lib/storage";
+import { useMedia } from "./finance/useMedia";
 import { isOffline, pendingCount, subscribeOutbox, flushOutbox } from "./lib/offlineQueue";
 import { hashPin } from "./lib/lock";
 import pkg from "../package.json";
@@ -1956,6 +1958,7 @@ const FIN_COLORS = ["#ff6b6b","#f0b429","#4ade80","#60a5fa","#a06bff","#f472b6"]
 // Cor do consumo de um orçamento: verde até 75%, amarelo até 100%, vermelho acima.
 const budgetTone = (pct)=> pct>100 ? "#ff5c5c" : pct>=75 ? "#f0b429" : "#3ecf6a";
 function Dashboard({fin,txEntity,balance,income,expense,cardBill,manualFields,debtRemaining,fixedTotal,reminders,notes,setPage,openNote,askAI,aiInsight,aiLoading,aiError,aiAvailable,month,setMonth,budgets,goals,hideValues,setHideValues,budgetAvailable,shoppingItems,fixedCount,debtsCount,transactions=[],bankAccounts=[],investDetails=[],accountDetails=[],bankEvents=[],bankStatus=[],onSeenBankEvents}){
+ const isPhone = useMedia("(max-width:760px)"); // mesmo ponto de corte do CSS (.mobileOverview)
  // Dados reais do mês analisado: entradas/saídas por dia, gastos por categoria e nota de saúde financeira.
  const [yy,mm] = month.split("-").map(Number);
  const daysInMonth = new Date(yy,mm,0).getDate();
@@ -1978,7 +1981,7 @@ function Dashboard({fin,txEntity,balance,income,expense,cardBill,manualFields,de
  const monthLabel = new Date(month+"-02").toLocaleDateString("pt-BR",{month:"long"});
  return <div className="content">
    <BankNews events={bankEvents} status={bankStatus} hideValues={hideValues} onSeen={onSeenBankEvents}/>
-   {fin && <Suspense fallback={null}><FinOverview tx={txEntity} fin={fin} income={fin.monthIE.income} expense={fin.monthIE.expense}/></Suspense>}
+   {fin && !isPhone && <Suspense fallback={null}><FinOverview tx={txEntity} fin={fin} income={fin.monthIE.income} expense={fin.monthIE.expense}/></Suspense>}
    <div className="mobileOverview">
      <div className="mobileBalanceCard">
        <div className="mobileBalanceHead">
@@ -2002,6 +2005,8 @@ function Dashboard({fin,txEntity,balance,income,expense,cardBill,manualFields,de
      </div>
 
      <BankAccountsPanel accounts={bankAccounts} hideValues={hideValues} details={investDetails} accountDetails={accountDetails}/>
+
+     {fin && isPhone && <Suspense fallback={null}><FinMobile tx={txEntity} fin={fin}/></Suspense>}
 
      <div className="mobileListCard">
        <div className="mobileListRow" onClick={()=>setPage("Lembretes Comuns")}>

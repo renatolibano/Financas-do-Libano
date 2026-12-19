@@ -457,6 +457,7 @@ h1{font-size:23px}
 .mobileListIcon.blue{background:#4c8dff22;color:#4c8dff}
 .mobileListIcon.pink{background:#ff6bb022;color:#ff6bb0}
 .mobileListIcon.red{background:#ff5c5c22;color:#ff5c5c}
+.mobileListIcon.green{background:#3ecf6a22;color:#3ecf6a}
 .mobileListIcon.white{background:var(--bg-surface-2);color:var(--text-1)}
 
 .mobileTaskCard{background:var(--bg-surface);border:1px solid var(--border);border-radius:18px;padding:15px 16px;display:flex;align-items:center;gap:12px;cursor:pointer}
