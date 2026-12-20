@@ -9,15 +9,21 @@ Precisa do ffmpeg instalado (juntar vídeo+áudio e converter para MP3).
 Veja o README.md desta pasta.
 """
 import hmac
+import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import time
+import urllib.request
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlparse
 
 import yt_dlp
 from fastapi import FastAPI, Header, HTTPException, Query, Request
@@ -34,6 +40,7 @@ COOKIES_FILE = os.environ.get("COOKIES_FILE", "")             # cookies.txt (opc
 WORK_DIR = Path(os.environ.get("WORK_DIR", tempfile.gettempdir())) / "libano-baixador"
 FRAGMENTS = int(os.environ.get("FRAGMENTS", "4"))                  # fragmentos baixados ao mesmo tempo (use 1 em hospedagem com pouca memória)
 JOB_TTL = float(os.environ.get("JOB_TTL_MIN", "120")) * 60       # arquivos prontos ficam disponíveis por este tempo
+IG_MAX_ITEMS = int(os.environ.get("INSTAGRAM_MAX_ITEMS", "120"))   # itens listados por vez no Instagram (perfis podem ter milhares)
 
 WORK_DIR.mkdir(parents=True, exist_ok=True)
 app = FastAPI(title="Libano Baixador")
@@ -89,13 +96,20 @@ def friendly_error(e: Exception) -> str:
 # ---------- informações do vídeo ----------
 @app.get("/health")
 def health():
-    return {"ok": True, "yt_dlp": yt_dlp.version.__version__}
+    try:
+        import gallery_dl  # noqa: PLC0415
+        gdl = gallery_dl.version.__version__
+    except Exception:  # noqa: BLE001
+        gdl = None
+    return {"ok": True, "yt_dlp": yt_dlp.version.__version__, "gallery_dl": gdl}
 
 
 @app.get("/api/info")
-def info(url: str = Query(...), x_api_key: Optional[str] = Header(None)):
+def info(url: str = Query(...), part: Optional[str] = Query(None), x_api_key: Optional[str] = Header(None)):
     check_key(x_api_key)
     url = check_url(url)
+    if is_instagram(url):
+        return insta_info(url, part)
     try:
         with yt_dlp.YoutubeDL({**base_opts(), "skip_download": True}) as ydl:
             d = ydl.extract_info(url, download=False)
@@ -136,12 +150,203 @@ def info(url: str = Query(...), x_api_key: Optional[str] = Header(None)):
     }
 
 
+# ---------- Instagram (fotos, carrosséis, reels, stories, destaques, perfis) ----------
+# Usa o gallery-dl só para LISTAR os itens (uma consulta ao Instagram); os arquivos são baixados direto do CDN.
+# Muitos conteúdos exigem login: use COOKIES_FILE com os cookies do instagram.com (veja o README).
+IG_PARTS = {"posts": "{u}/posts/", "reels": "{u}/reels/", "stories": "stories/{u}/", "highlights": "{u}/highlights/",
+            "tagged": "{u}/tagged/", "avatar": "{u}/avatar/"}
+IG_PART_LABEL = {"posts": "Publicações", "reels": "Reels", "stories": "Stories", "highlights": "Destaques",
+                 "tagged": "Marcado", "avatar": "Foto de perfil"}
+IG_CDN = (".cdninstagram.com", ".fbcdn.net")
+VIDEO_EXT = ("mp4", "webm", "mov", "m4v")
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+LISTINGS: dict = {}
+
+
+def is_instagram(url: str) -> bool:
+    h = (urlparse(url).hostname or "").lower()
+    return h == "instagram.com" or h.endswith(".instagram.com")
+
+
+def insta_classify(url: str):
+    segs = [x for x in urlparse(url).path.split("/") if x]
+    if not segs:
+        return "other", None, None
+    a = segs[0]
+    if a in ("p", "tv", "reel", "share") or (a == "reels" and len(segs) > 1):
+        return "post", None, None
+    if len(segs) >= 3 and segs[1] in ("p", "tv", "reel", "reels"):
+        return "post", None, None
+    if a == "stories":
+        if len(segs) > 1 and segs[1] == "highlights":
+            return "highlight", None, None
+        return ("stories", segs[1], None) if len(segs) > 1 else ("other", None, None)
+    if a in ("explore", "accounts", "direct", "reels", "about", "developer", "legal"):
+        return "other", None, None
+    return "profile", a, (segs[1] if len(segs) > 1 and segs[1] in IG_PARTS else None)
+
+
+def insta_target(url: str, part: Optional[str]):
+    kind, user, url_part = insta_classify(url)
+    if kind == "profile":
+        part = part if part in IG_PARTS else (url_part or "posts")
+        return f"https://www.instagram.com/{IG_PARTS[part].format(u=user)}", kind, user, part
+    return url, kind, user, None
+
+
+def run_gdl(args: list, timeout: int = 150):
+    cmd = [sys.executable, "-m", "gallery_dl"]
+    if COOKIES_FILE and Path(COOKIES_FILE).exists():
+        cmd += ["-C", COOKIES_FILE]
+    try:
+        return subprocess.run(cmd + args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise HTTPException(422, "O Instagram demorou demais para responder. Tente de novo em alguns minutos.")
+
+
+def insta_error(text: str) -> str:
+    low = (text or "").lower()
+    if any(k in low for k in ("login", "authrequired", "401", "sessionid", "checkpoint")):
+        return "O Instagram pediu login para liberar esse conteúdo. Coloque os cookies da sua conta no servidor (veja a seção Instagram do README)."
+    if "429" in low or "too many" in low or "rate limit" in low:
+        return "O Instagram limitou os pedidos. Espere alguns minutos e tente de novo."
+    if "404" in low or "not found" in low or "could not be found" in low:
+        return "Não encontrei esse conteúdo (foi apagado, o link está errado ou a conta é privada)."
+    if "private" in low:
+        return "Esse perfil é privado. Só dá para baixar se a conta dos cookies seguir o perfil."
+    lines = [x.strip() for x in (text or "").splitlines() if x.strip()]
+    return (lines[-1][:300] if lines else "Não consegui ler esse link do Instagram.")
+
+
+def parse_gdl(out: str):
+    """Lê a saída `gallery-dl -j` e devolve (itens, legenda, dono). Mensagem tipo 3 = arquivo."""
+    try:
+        data = json.loads(out or "[]")
+    except ValueError:
+        return [], "", ""
+    items, caption, owner = [], "", ""
+    for ent in data if isinstance(data, list) else []:
+        if not isinstance(ent, list) or len(ent) < 3 or ent[0] != 3 or not isinstance(ent[1], str) or not ent[1].startswith("http"):
+            continue
+        url, m = ent[1], (ent[2] if isinstance(ent[2], dict) else {})
+        ext = str(m.get("extension") or "").lower() or Path(urlparse(url).path).suffix.lstrip(".").lower()
+        video = bool(m.get("video_url")) or ext in VIDEO_EXT
+        items.append({"n": len(items) + 1, "url": url, "ext": ext or ("mp4" if video else "jpg"), "video": video,
+                      "thumb": m.get("display_url") or (None if video else url), "w": m.get("width"), "h": m.get("height"),
+                      "user": str(m.get("username") or ""), "code": str(m.get("post_shortcode") or ""), "date": str(m.get("date") or "")[:10]})
+        caption = caption or str(m.get("description") or "")
+        owner = owner or str(m.get("username") or "")
+    return items, caption, owner
+
+
+def insta_info(url: str, part: Optional[str]):
+    target, kind, user, part = insta_target(url, part)
+    if kind == "other":
+        raise HTTPException(422, "Cole o link de uma publicação, reel, story, destaque ou perfil do Instagram.")
+    p = run_gdl(["-j", "--range", f"1-{IG_MAX_ITEMS + 1}", target])
+    items, caption, owner = parse_gdl(p.stdout)
+    if not items:
+        raise HTTPException(422, insta_error(p.stderr) if (p.stderr or "").strip() else "Não achei nada para baixar nesse link.")
+    truncated = len(items) > IG_MAX_ITEMS
+    items = items[:IG_MAX_ITEMS]
+    token = uuid.uuid4().hex
+    LISTINGS[token] = {"items": items, "caption": caption if kind == "post" else "", "user": owner or user or "", "created": time.time()}
+    who = f"@{owner or user}" if (owner or user) else "Instagram"
+    title = (caption.strip().splitlines()[0][:80] if (kind == "post" and caption.strip()) else
+             f"{who} · {IG_PART_LABEL[part]}" if part else f"Conteúdo de {who}")
+    first = next((i for i in items if i["thumb"]), None)
+    return {
+        "instagram": True, "kind": kind, "part": part, "user": owner or user or "",
+        "parts": [{"key": k, "label": v} for k, v in IG_PART_LABEL.items()] if kind == "profile" else [],
+        "title": title, "uploader": who, "duration": None, "thumbnail": first["thumb"] if first else None, "site": "Instagram",
+        "url": url, "hasVideo": any(i["video"] for i in items), "heights": [], "tooLong": False, "maxMinutes": MAX_MINUTES,
+        "listing": token, "caption": LISTINGS[token]["caption"], "truncated": truncated, "maxItems": IG_MAX_ITEMS,
+        "items": [{"n": i["n"], "video": i["video"], "thumb": i["thumb"], "w": i["w"], "h": i["h"], "date": i["date"]} for i in items],
+    }
+
+
+def cdn_ok(u: str) -> bool:
+    p = urlparse(u)
+    return p.scheme == "https" and any((p.hostname or "").lower().endswith(x) for x in IG_CDN)
+
+
+def fetch_cdn(url: str, dest: Path, cb):
+    if not cdn_ok(url):
+        raise RuntimeError("Endereço de arquivo não permitido.")
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Referer": "https://www.instagram.com/"})
+    with urllib.request.urlopen(req, timeout=30) as r, open(dest, "wb") as f:
+        total, done = int(r.headers.get("Content-Length") or 0), 0
+        while True:
+            chunk = r.read(262144)
+            if not chunk:
+                break
+            f.write(chunk)
+            done += len(chunk)
+            cb(done / total if total else 0)
+    cb(1)
+
+
+def safe_name(n: str) -> str:
+    return re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", n).strip(" .")[:150] or "arquivo"
+
+
+def run_insta_job(job: dict, body: "JobIn"):
+    with slots:
+        job["status"] = "downloading"
+        out_dir = WORK_DIR / job["id"]
+        out_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            L = LISTINGS.get(body.listing or "")
+            if not L:
+                raise RuntimeError("A lista desse link expirou. Busque o link de novo.")
+            want = set(body.items or [])
+            sel = [i for i in L["items"] if i["n"] in want]
+            if body.audio:
+                sel = [i for i in sel if i["video"]]
+                if not sel:
+                    raise RuntimeError("Nenhum item escolhido é vídeo, então não há áudio para extrair.")
+            if not sel:
+                raise RuntimeError("Escolha pelo menos um item.")
+            files = []
+            for k, it in enumerate(sel):
+                dest = out_dir / safe_name(f"{it['user'] or 'instagram'}_{it['code'] or it['date'] or 'item'}_{it['n']:02d}.{it['ext']}")
+                fetch_cdn(it["url"], dest, lambda fr, k=k: job.update(progress=round(((k + fr) / len(sel)) * 92, 1)))
+                if body.audio:
+                    job["status"] = "processing"
+                    mp3 = dest.with_suffix(".mp3")
+                    r = subprocess.run(["ffmpeg", "-y", "-i", str(dest), "-vn", "-b:a", f"{body.bitrate}k", str(mp3)], capture_output=True, timeout=300)
+                    dest.unlink(missing_ok=True)
+                    if r.returncode != 0 or not mp3.exists():
+                        raise RuntimeError("Não consegui extrair o áudio (o ffmpeg precisa estar instalado).")
+                    dest = mp3
+                files.append(dest)
+            cap = L["caption"] if body.caption else ""
+            if len(files) == 1 and not cap:
+                final = files[0]
+            else:
+                job["status"] = "processing"
+                final = out_dir / safe_name(f"instagram_{L['user'] or 'itens'}_{len(files)}-itens.zip")
+                with zipfile.ZipFile(final, "w", zipfile.ZIP_STORED) as z:
+                    for f in files:
+                        z.write(f, f.name)
+                    if cap:
+                        z.writestr("legenda.txt", cap)
+            job.update(status="done", progress=100, path=str(final), filename=final.name, size=final.stat().st_size, touched=time.time())
+        except Exception as e:  # noqa: BLE001
+            job.update(status="error", error=str(e)[:300] or "Falha ao baixar do Instagram.")
+            shutil.rmtree(out_dir, ignore_errors=True)
+
+
 # ---------- downloads ----------
 class JobIn(BaseModel):
     url: str
     kind: str = "mp4"                 # "mp4" ou "mp3"
     height: Optional[int] = None      # só para mp4; None = melhor qualidade
     bitrate: int = 192                # só para mp3 (kbps)
+    listing: Optional[str] = None     # Instagram: id da lista devolvida por /api/info
+    items: Optional[list[int]] = None # Instagram: números dos itens escolhidos
+    audio: bool = False               # Instagram: extrair só o áudio (MP3) dos vídeos escolhidos
+    caption: bool = False             # Instagram: incluir a legenda (legenda.txt) no .zip
 
 
 JOBS: dict = {}
@@ -217,13 +422,13 @@ def run_job(job: dict, body: JobIn):
 def create_job(body: JobIn, x_api_key: Optional[str] = Header(None)):
     check_key(x_api_key)
     body.url = check_url(body.url)
-    if body.kind not in ("mp4", "mp3"):
+    if body.kind not in ("mp4", "mp3", "insta"):
         raise HTTPException(422, "Formato inválido.")
     job = {"id": uuid.uuid4().hex, "status": "queued", "progress": 0, "speed": None, "eta": None,
            "created": time.time(), "_stage": 0, "_last_file": None}
     with LOCK:
         JOBS[job["id"]] = job
-    threading.Thread(target=run_job, args=(job, body), daemon=True).start()
+    threading.Thread(target=run_insta_job if body.kind == "insta" else run_job, args=(job, body), daemon=True).start()
     return {"id": job["id"]}
 
 
@@ -259,6 +464,8 @@ def cleaner():
             for j in old:
                 shutil.rmtree(WORK_DIR / j["id"], ignore_errors=True)
                 JOBS.pop(j["id"], None)
+            for k in [k for k, v in LISTINGS.items() if now - v["created"] > JOB_TTL]:
+                LISTINGS.pop(k, None)
 
 
 threading.Thread(target=cleaner, daemon=True).start()

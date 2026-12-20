@@ -2356,6 +2356,20 @@ h1{font-size:23px}
 .dlBadge{position:absolute;top:8px;right:8px;font-style:normal;font-size:9.5px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;padding:2px 6px;border-radius:999px;color:#fff;background:linear-gradient(135deg,var(--accent),#7c5cff)}
 .dlDownloadBtn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:15px;font-size:15.5px;font-weight:800;border-radius:16px;background:linear-gradient(135deg,var(--accent),#7c5cff);color:#fff;box-shadow:0 12px 30px color-mix(in srgb,var(--accent) 35%,transparent)}
 .dlDownloadBtn:disabled{opacity:.55;box-shadow:none}
+.dlIgParts{display:flex;flex-wrap:wrap;gap:6px}
+.dlIgParts button{padding:7px 12px;border-radius:999px;font-size:13px;color:var(--text-2);background:var(--bg-surface-3);border:1px solid var(--border-soft)}
+.dlIgParts button.active{color:#fff;background:linear-gradient(135deg,var(--accent),#7c5cff);border-color:transparent}
+.dlIgBar{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
+.dlIgBar span{display:flex;gap:6px}
+.dlIgGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;max-height:420px;overflow:auto}
+.dlIgItem{position:relative;aspect-ratio:1;border-radius:12px;overflow:hidden;background:var(--bg-surface-3);border:2px solid var(--border);padding:0;display:block}
+.dlIgItem img{width:100%;height:100%;object-fit:cover;display:block;opacity:.55;transition:opacity .15s}
+.dlIgItem.active{border-color:var(--accent)}
+.dlIgItem.active img{opacity:1}
+.dlIgType{position:absolute;left:6px;top:6px;display:flex;align-items:center;gap:3px;padding:2px 6px;border-radius:999px;font-size:11px;font-weight:800;color:#fff;background:#0009}
+.dlIgCheck{position:absolute;right:6px;top:6px;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;color:#fff;background:#0008;border:1.5px solid #fff9}
+.dlIgItem.active .dlIgCheck{background:var(--accent);border-color:var(--accent)}
+.dlIgOpt{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--text-2)}
 .dlProgTop{display:flex;justify-content:space-between;align-items:center;font-size:14px}
 .dlProgTop span{font-weight:900;font-size:18px;color:var(--accent)}
 .dlBar{height:12px;border-radius:999px;background:var(--bg-surface-3);overflow:hidden}

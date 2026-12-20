@@ -38,7 +38,8 @@ Depois coloque o endereço `https://...` e a mesma chave em **Configurar servido
 | `MAX_PARALLEL` | Downloads ao mesmo tempo. | `2` |
 | `FRAGMENTS` | Fragmentos baixados ao mesmo tempo por vídeo (menos = menos memória). | `4` |
 | `JOB_TTL_MIN` | Por quantos minutos o arquivo pronto fica disponível. | `120` |
-| `COOKIES_FILE` | Caminho de um `cookies.txt` (opcional). | vazio |
+| `COOKIES_FILE` | Caminho de um `cookies.txt` (opcional; necessário para a maior parte do Instagram). | vazio |
+| `INSTAGRAM_MAX_ITEMS` | Itens listados por vez em perfis/stories do Instagram. | `120` |
 
 ## Observações
 
@@ -49,6 +50,21 @@ Depois coloque o endereço `https://...` e a mesma chave em **Configurar servido
 - Use apenas para conteúdo que você tem o direito de baixar. Baixar vídeos de alguns sites (como o YouTube) vai contra os
   termos de uso deles.
 - Os arquivos prontos são apagados sozinhos após `JOB_TTL_MIN` minutos.
+
+## Instagram (fotos, carrosséis, reels, stories, destaques, perfis)
+
+O servidor usa o **gallery-dl** (já está no `requirements.txt`) para listar os itens do link e baixa os arquivos direto do Instagram.
+Dá para colar: publicação (`/p/...`), reel, carrossel (escolha quais fotos/vídeos baixar), story (`/stories/usuario/`),
+destaque e perfil (abas Publicações, Reels, Stories, Destaques, Marcado e Foto de perfil). Vários itens vêm em um `.zip`;
+também dá para extrair só o áudio (MP3) dos vídeos e incluir a legenda (`legenda.txt`). Se o servidor tiver o `ffmpeg`, o MP3 funciona.
+
+- **Login:** stories, destaques e muitas publicações exigem uma conta logada. Exporte os cookies do **instagram.com** do seu navegador
+  (extensão "Get cookies.txt LOCALLY") e junte no mesmo `cookies.txt` do `COOKIES_FILE` (o arquivo pode ter cookies de vários sites).
+  Use de preferência uma conta secundária: o Instagram pode limitar contas que fazem muitos pedidos.
+- **Limites:** o Instagram é lento de propósito (o gallery-dl espera alguns segundos entre pedidos). Perfis listam no máximo
+  `INSTAGRAM_MAX_ITEMS` itens por vez (padrão 120).
+- Contas privadas só funcionam se a conta dos cookies seguir o perfil. Baixe só conteúdo que você tem o direito de baixar.
+- Mantenha o gallery-dl atualizado: `pip install -U gallery-dl`.
 
 ## Problemas na instalação
 

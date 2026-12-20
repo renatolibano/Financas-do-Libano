@@ -14738,6 +14738,9 @@ function Downloader() {
   const [height, setHeight] = useState(null);
   const [bitrate, setBitrate] = useState(192);
   const [job, setJob] = useState(null);
+  const [igSel, setIgSel] = useState(() => new Set()); // Instagram: itens marcados
+  const [igAudio, setIgAudio] = useState(false);
+  const [igCaption, setIgCaption] = useState(false);
   const [showCfg, setShowCfg] = useState(false);
   const [test, setTest] = useState(null); // null | "loading" | { ok, text }
   const savedJob = useRef(null);
@@ -14760,14 +14763,15 @@ function Downloader() {
     return data;
   };
 
-  const analyze = async (u = link) => {
+  const analyze = async (u = link, part = null) => {
     const url = String(u || "").trim();
     if (!url || loading) return;
     if (!configured) { setShowCfg(true); setError("Configure o endereço do servidor do Baixador para começar."); return; }
     setLoading(true); setError(""); setInfo(null); setJob(null);
     try {
-      const d = await api(`/api/info?url=${encodeURIComponent(url)}`);
+      const d = await api(`/api/info?url=${encodeURIComponent(url)}${part ? `&part=${part}` : ""}`);
       setInfo(d);
+      if (d.instagram) { setIgSel(new Set((d.items || []).map(i => i.n))); setIgAudio(false); setIgCaption(false); }
       setKind(d.hasVideo ? "mp4" : "mp3");
       setHeight(d.heights?.[0]?.height ?? null);
       setHistory(h => [{ url, title: d.title, thumb: d.thumbnail, ts: Date.now() }, ...(h || []).filter(x => x.url !== url)].slice(0, 8));
@@ -14786,7 +14790,10 @@ function Downloader() {
     if (!info || busy) return;
     setError(""); setJob({ status: "queued", progress: 0 });
     try {
-      const r = await api("/api/jobs", { method: "POST", body: JSON.stringify({ url: info.url || link.trim(), kind, height: kind === "mp4" ? height : null, bitrate }) });
+      const body = info.instagram
+        ? { url: info.url || link.trim(), kind: "insta", listing: info.listing, items: [...igSel], audio: igAudio, caption: igCaption, bitrate }
+        : { url: info.url || link.trim(), kind, height: kind === "mp4" ? height : null, bitrate };
+      const r = await api("/api/jobs", { method: "POST", body: JSON.stringify(body) });
       setJob({ id: r.id, status: "queued", progress: 0 });
     } catch (e) { setJob(null); setError(e.message); }
   };
@@ -14814,7 +14821,7 @@ function Downloader() {
     try {
       const h = await api("/health");
       if (!h) throw new Error("Esse endereço não respondeu como o servidor do Baixador. Confira o endereço (https://...).");
-      setTest({ ok: true, text: `Conectado! yt-dlp ${h.yt_dlp}` });
+      setTest({ ok: true, text: `Conectado! yt-dlp ${h.yt_dlp}${h.gallery_dl ? ` · gallery-dl ${h.gallery_dl}` : " · sem gallery-dl (Instagram limitado)"}` });
     } catch (e) { setTest({ ok: false, text: e.message }); }
   };
 
@@ -14829,7 +14836,7 @@ function Downloader() {
         <div className="dlHeroText">
           <span className="dlEyebrow">ÁREA DE LAZER</span>
           <h2>Baixador</h2>
-          <p>Cole o link de um vídeo e escolha: MP4 em várias resoluções ou só o áudio em MP3.</p>
+          <p>Cole o link de um vídeo e escolha: MP4 em várias resoluções ou só o áudio em MP3. No Instagram: fotos, carrosséis (escolha quais), reels, stories, destaques e perfis.</p>
         </div>
         <button type="button" className="ghost dlCfgBtn" onClick={() => setShowCfg(v => !v)}><Settings size={14}/> Servidor</button>
       </div>
@@ -14854,7 +14861,7 @@ function Downloader() {
       <div className="dlCard dlInputCard">
         <div className="dlInputRow">
           <Link2 size={18} className="dlInputIcon"/>
-          <input value={link} onChange={e => setLink(e.target.value)} onKeyDown={e => { if (e.key === "Enter") analyze(); }} placeholder="Cole o link do vídeo (YouTube, Vimeo, X, TikTok, link direto…)" inputMode="url"/>
+          <input value={link} onChange={e => setLink(e.target.value)} onKeyDown={e => { if (e.key === "Enter") analyze(); }} placeholder="Cole o link (YouTube, Instagram, TikTok, X, Vimeo, link direto…)" inputMode="url"/>
           <button type="button" className="ghost" onClick={paste}><ClipboardPaste size={14}/> Colar</button>
           <button type="button" className="add dlGo" disabled={!link.trim() || loading} onClick={() => analyze()}>
             {loading ? <span className="dlSpin"/> : <Zap size={16}/>} {loading ? "Analisando…" : "Buscar"}
@@ -14884,6 +14891,42 @@ function Downloader() {
             </div>
           </div>
 
+          {info.instagram ? (
+            <div className="dlCard dlOptions">
+              {info.parts?.length > 0 && (
+                <div className="dlIgParts">
+                  {info.parts.map(p => <button type="button" key={p.key} className={info.part === p.key ? "active" : ""} disabled={loading} onClick={() => analyze(info.url, p.key)}>{p.label}</button>)}
+                </div>
+              )}
+              <div className="dlIgBar">
+                <b>{igSel.size} de {info.items.length} selecionado(s)</b>
+                <span>
+                  <button type="button" className="ghost" onClick={() => setIgSel(new Set(info.items.map(i => i.n)))}>Todos</button>
+                  <button type="button" className="ghost" onClick={() => setIgSel(new Set())}>Nenhum</button>
+                </span>
+              </div>
+              <div className="dlIgGrid">
+                {info.items.map(it => {
+                  const on = igSel.has(it.n);
+                  return (
+                    <button type="button" key={it.n} className={"dlIgItem" + (on ? " active" : "")} aria-pressed={on}
+                      onClick={() => setIgSel(s => { const t = new Set(s); if (t.has(it.n)) t.delete(it.n); else t.add(it.n); return t; })}>
+                      {it.thumb ? <img src={it.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.style.display = "none"; }}/> : null}
+                      <span className="dlIgType">{it.video ? <Film size={11}/> : null}{it.n}</span>
+                      <i className="dlIgCheck">{on ? <Check size={13}/> : null}</i>
+                    </button>
+                  );
+                })}
+              </div>
+              {info.truncated && <p className="dlHint">Mostrando os primeiros {info.maxItems} itens.</p>}
+              {info.hasVideo && <label className="dlIgOpt"><input type="checkbox" checked={igAudio} onChange={e => setIgAudio(e.target.checked)}/> Só o áudio (MP3) dos vídeos marcados</label>}
+              {info.caption ? <label className="dlIgOpt"><input type="checkbox" checked={igCaption} onChange={e => setIgCaption(e.target.checked)}/> Incluir a legenda (legenda.txt)</label> : null}
+              {(igSel.size > 1 || igCaption) && <p className="dlHint">Vários itens (ou com legenda) vêm juntos em um arquivo .zip.</p>}
+              <button type="button" className="add dlDownloadBtn" disabled={busy || igSel.size === 0} onClick={start}>
+                <Download size={19}/> {busy ? "Baixando…" : `Baixar ${igSel.size} ${igSel.size === 1 ? "item" : "itens"}`}
+              </button>
+            </div>
+          ) : (
           <div className="dlCard dlOptions">
             <div className="dlSeg">
               <button type="button" className={kind === "mp4" ? "active" : ""} disabled={!info.hasVideo} onClick={() => setKind("mp4")}><Film size={17}/> Vídeo <b>MP4</b></button>
@@ -14916,6 +14959,7 @@ function Downloader() {
               <Download size={19}/> {busy ? "Baixando…" : `Baixar ${label}`}
             </button>
           </div>
+          )}
         </>
       )}
 
