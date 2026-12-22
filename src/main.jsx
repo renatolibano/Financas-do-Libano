@@ -20,7 +20,7 @@ import {
   ShoppingCart, ExternalLink, PictureInPicture2, Landmark, FilePlus2, Hand, Crosshair, Lasso, ArrowLeft,
   CalendarDays, PartyPopper, XCircle, CalendarPlus, Flame, Users,
   Tags, Palette, ArchiveRestore, Archive, PaintBucket, AlignLeft, AlignRight, AlignJustify,
-  ImageIcon, Copy, ClipboardPaste, Sparkle, Library, ListTree, ImageOff, Lock, LockOpen, AlertTriangle,
+  ImageIcon, Fingerprint, Copy, ClipboardPaste, Sparkle, Library, ListTree, ImageOff, Lock, LockOpen, AlertTriangle,
   Megaphone, Volume2, PieChart, LineChart, AreaChart, Radar, ScatterChart, Grid3x3,
   Mic, Headphones, Quote, Cpu, MemoryStick, HardDrive, MonitorCheck,
   Strikethrough, Subscript, Superscript, Indent, IndentIncrease, IndentDecrease,
@@ -57,6 +57,7 @@ import { clearLocal, usePersistentState, loadLocal, saveLocal, removeLocalKey } 
 import { useMedia } from "./finance/useMedia";
 import { isOffline, pendingCount, subscribeOutbox, flushOutbox } from "./lib/offlineQueue";
 import { hashPin } from "./lib/lock";
+import { biometricStatus, authenticateBiometric } from "./lib/biometric";
 import pkg from "../package.json";
 import { idbGet, idbSet, idbDelete } from "./lib/idbStorage";
 import { fileToPageImages, isImageFile, FILE_AS_IMAGE_ACCEPT } from "./lib/wordFileImages";
@@ -321,6 +322,8 @@ function Root(){
   // recarregar). Só a Configurações mexe nesse valor, só faz efeito se
   // também houver um PIN definido.
   const [autoLockMinutes, setAutoLockMinutes] = usePersistentState("libano-auto-lock-minutes", 0);
+  const [bioEnabled, setBioEnabled] = usePersistentState("libano-app-biometric", false); // só vale no app Android
+  const lockOn = !!pinHash || (isNative && !!bioEnabled);
   const [unlocked, setUnlocked] = useState(false);
 
   // Cronômetro de inatividade: reseta em qualquer interação enquanto a tela
@@ -330,8 +333,10 @@ function Root(){
   // que um setTimeout sozinho pode ficar pausado em segundo plano.
   const lastActivityRef = useRef(Date.now());
   useEffect(() => {
-    if (!pinHash || !autoLockMinutes || !unlocked) return;
-    const thresholdMs = autoLockMinutes * 60000;
+    if (!lockOn || !autoLockMinutes || !unlocked) return;
+    // -1 = "Ao sair do app": tranca só se ficou fora por 30 s ou mais (não tranca por ficar parado lendo).
+    const awayOnly = autoLockMinutes < 0;
+    const thresholdMs = awayOnly ? 30000 : autoLockMinutes * 60000;
     const markActivity = () => { lastActivityRef.current = Date.now(); };
     const checkIdle = () => {
       if (Date.now() - lastActivityRef.current >= thresholdMs) setUnlocked(false);
@@ -344,13 +349,13 @@ function Root(){
     const events = ["mousedown", "keydown", "touchstart", "scroll"];
     events.forEach(ev => window.addEventListener(ev, markActivity, { passive: true }));
     document.addEventListener("visibilitychange", onVisibility);
-    const interval = setInterval(checkIdle, 15000);
+    const interval = awayOnly ? null : setInterval(checkIdle, 15000);
     return () => {
       events.forEach(ev => window.removeEventListener(ev, markActivity));
       document.removeEventListener("visibilitychange", onVisibility);
-      clearInterval(interval);
+      if (interval) clearInterval(interval);
     };
-  }, [pinHash, autoLockMinutes, unlocked]);
+  }, [lockOn, autoLockMinutes, unlocked]);
 
   if(cloudConfigured && checking){
     return <div className="bootScreen">Carregando…</div>;
@@ -366,12 +371,12 @@ function Root(){
   // PIN local (ver src/lib/lock.js): pedido de novo a cada abertura/recarga
   // do app neste aparelho, mesmo já logado na nuvem — é uma camada separada
   // da conta, guardada só neste dispositivo.
-  if(pinHash && !unlocked){
-    return <LockScreen pinHash={pinHash} onUnlock={()=>setUnlocked(true)}/>;
+  if(lockOn && !unlocked){
+    return <LockScreen pinHash={pinHash} bioEnabled={isNative && !!bioEnabled} onUnlock={()=>setUnlocked(true)}/>;
   }
   return <>
     {cloudConfigured && session && <ConnectionBadge userId={session.user.id}/>}
-    <App session={session} theme={theme} setTheme={setTheme} pinHash={pinHash} setPinHash={setPinHash} autoLockMinutes={autoLockMinutes} setAutoLockMinutes={setAutoLockMinutes}/>
+    <App session={session} theme={theme} setTheme={setTheme} pinHash={pinHash} setPinHash={setPinHash} autoLockMinutes={autoLockMinutes} setAutoLockMinutes={setAutoLockMinutes} bioEnabled={bioEnabled} setBioEnabled={setBioEnabled}/>
   </>;
 }
 
@@ -392,8 +397,18 @@ function ConnectionBadge({ userId }) {
   return <div className="connBadge">{online ? `Enviando ${n}…` : `Sem internet · usando dados salvos${pending ? ` · ${n} para enviar` : ""}`}</div>;
 }
 
-function LockScreen({ pinHash, onUnlock }) {
+function LockScreen({ pinHash, bioEnabled, onUnlock }) {
   const [pin, setPin] = useState("");
+  const [bioMsg, setBioMsg] = useState("");
+  const [bioBroken, setBioBroken] = useState(false); // biometria/bloqueio de tela do celular deixou de existir
+  const tryBio = async () => {
+    const st = await biometricStatus();
+    if (!st.available) { setBioBroken(true); setBioMsg(st.reason); return; }
+    const r = await authenticateBiometric();
+    if (r.ok) onUnlock();
+    else setBioMsg(r.canceled ? "" : r.message);
+  };
+  useEffect(() => { if (bioEnabled) tryBio(); /* eslint-disable-next-line */ }, []);
   const [error, setError] = useState(false);
   const [checking, setChecking] = useState(false);
 
@@ -423,17 +438,22 @@ function LockScreen({ pinHash, onUnlock }) {
       <form className="modal lockScreenModal" onSubmit={submit}>
         <div className="lockScreenIcon"><Lock size={24}/></div>
         <h2>App bloqueado</h2>
-        <p className="authSub">Digite o PIN pra continuar.</p>
-        <input
-          type="password" inputMode="numeric" autoFocus
-          value={pin}
-          onChange={e => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
-          className={"lockScreenPinInput" + (error ? " lockScreenError" : "")}
-          placeholder="••••"
-        />
-        {error && <small className="lockScreenErrorMsg">PIN incorreto.</small>}
-        <button className="primary" type="submit" disabled={pin.length < 4 || checking}>Entrar</button>
-        <button type="button" className="ghost" onClick={forgotPin}>Esqueci meu PIN</button>
+        <p className="authSub">{pinHash ? "Digite o PIN pra continuar." : "Use sua biometria pra continuar."}</p>
+        {pinHash && <>
+          <input
+            type="password" inputMode="numeric" autoFocus={!bioEnabled}
+            value={pin}
+            onChange={e => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
+            className={"lockScreenPinInput" + (error ? " lockScreenError" : "")}
+            placeholder="••••"
+          />
+          {error && <small className="lockScreenErrorMsg">PIN incorreto.</small>}
+          <button className="primary" type="submit" disabled={pin.length < 4 || checking}>Entrar</button>
+        </>}
+        {bioEnabled && <button type="button" className={pinHash ? "ghost" : "primary"} onClick={tryBio}><Fingerprint size={16}/> Usar biometria</button>}
+        {bioMsg && <small className="lockScreenErrorMsg">{bioMsg}</small>}
+        {bioBroken && !pinHash && <button type="button" className="ghost" onClick={() => { removeLocalKey("libano-app-biometric"); location.reload(); }}>Desativar o bloqueio por biometria</button>}
+        {pinHash && <button type="button" className="ghost" onClick={forgotPin}>Esqueci meu PIN</button>}
       </form>
     </div>
   );
@@ -570,7 +590,7 @@ function PublishUpdateForm({ onPublish }) {
   );
 }
 
-function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoLockMinutes}){
+function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoLockMinutes,bioEnabled,setBioEnabled}){
   // Lembrete: se faz mais de 30 dias que o último backup foi exportado, avisa uma vez por abertura do app.
   // Na primeira vez só marca a data de hoje (não cobra backup de quem acabou de começar).
   useEffect(() => {
@@ -1292,6 +1312,16 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
     }
   };
 
+  // Biometria (só no app Android): confirma uma vez antes de ativar, pra não se trancar fora sem querer.
+  const handleToggleBio = async () => {
+    if (bioEnabled) { setBioEnabled(false); return; }
+    const st = await biometricStatus();
+    if (!st.available) { alert(st.reason); return; }
+    const r = await authenticateBiometric("Confirme para ativar o bloqueio");
+    if (!r.ok) { if (!r.canceled) alert(r.message); return; }
+    setBioEnabled(true);
+    if (!autoLockMinutes) setAutoLockMinutes(-1);
+  };
   // PIN local (Configurações): pede duas vezes por window.prompt, igual ao
   // padrão já usado em outras ações rápidas do app (renomear pasta, etc.).
   const handleSetPin = () => {
@@ -1729,11 +1759,25 @@ function App({session,theme,setTheme,pinHash,setPinHash,autoLockMinutes,setAutoL
               ? "O app pede esse PIN toda vez que é aberto neste aparelho. Não criptografa os dados — é só uma tela antes de entrar."
               : "Peça um PIN de 4 a 8 números pra abrir o app neste aparelho. Útil se o celular fica destravado por perto."}
           </small>
-          {pinHash && <button className="resetData" onClick={()=>location.reload()}><Lock size={14}/> Trancar agora</button>}
-          {pinHash && (
+          {isNative && (
+            <label className="notifToggleRow" style={{cursor:"default", marginTop:10}}>
+              <span><Fingerprint size={15}/> Bloqueio por biometria</span>
+              <button type="button" className="ghost" onClick={handleToggleBio}>{bioEnabled ? "Desativar" : "Ativar"}</button>
+            </label>
+          )}
+          {isNative && (
+            <small className="boardSettingsHint" style={{display:"block", marginTop:4}}>
+              {bioEnabled
+                ? "O app pede sua digital ou rosto (ou o PIN/padrão do celular) ao abrir e ao voltar depois de um tempo fora."
+                : "Peça digital ou rosto pra abrir o app. Se a biometria falhar, vale o PIN/padrão do celular. Funciona com ou sem o PIN do app acima."}
+            </small>
+          )}
+          {(pinHash || (isNative && bioEnabled)) && <button className="resetData" onClick={()=>location.reload()}><Lock size={14}/> Trancar agora</button>}
+          {(pinHash || (isNative && bioEnabled)) && (
             <label style={{marginTop:6}}>Trancar sozinho após
               <select value={autoLockMinutes} onChange={e=>setAutoLockMinutes(Number(e.target.value))}>
                 <option value={0}>Nunca (só ao abrir/recarregar)</option>
+                <option value={-1}>Ao sair do app (30 s fora)</option>
                 <option value={1}>1 minuto parado</option>
                 <option value={5}>5 minutos parado</option>
                 <option value={15}>15 minutos parado</option>
@@ -6149,6 +6193,7 @@ function BookShelf({ entity, status, session, studyGoals, readingStats, groupsEn
   const [openMenuId, setOpenMenuId] = useState(null);
   const [readingBook, setReadingBook] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadMsg, setUploadMsg] = useState("");
   const [dragId, setDragId] = useState(null);
   const [dragOverGroupId, setDragOverGroupId] = useState(null);
   const [chooserOpen, setChooserOpen] = useState(false);
@@ -6180,13 +6225,15 @@ function BookShelf({ entity, status, session, studyGoals, readingStats, groupsEn
       // "Capas geradas": a capa desenhada localmente já resolve, sem gastar
       // nem os bytes desse base64 na gravação/listagem.
       const cover_thumb = generatedCovers ? null : await renderCoverThumbFromDoc(doc).catch(() => null);
-      const filePath = await uploadBookFile(session.user.id, id, file);
+      const sendOpts = { onProgress: setUploadMsg, confirmFn: ({ sizeMB }) => window.confirm(`Esse PDF tem ${sizeMB} MB e passa do limite de envio do armazenamento (cerca de 50 MB por arquivo).\n\nPosso comprimir as páginas (as imagens perdem um pouco de qualidade e texto selecionável, se houver, deixa de existir) e enviar. Continuar?`) };
+      const filePath = await uploadBookFile(session.user.id, id, file, sendOpts);
       await add({ id, title, status, file_path: filePath, total_pages: totalPages, current_page: 1, favorite_pages: [], important_pages: [], favorite_excerpts: [], group_id: currentGroupId, cover_thumb });
     } catch (err) {
       console.error(err);
       alert("Não foi possível enviar o PDF: " + (err.message || err));
     } finally {
       setUploading(false);
+      setUploadMsg("");
     }
   };
 
@@ -6394,7 +6441,7 @@ function BookShelf({ entity, status, session, studyGoals, readingStats, groupsEn
       )}
       <div className="shelf" onClick={()=>setOpenMenuId(null)}>
         <div className="bookTile addTile" onClick={()=>setChooserOpen(true)}>
-          <div className="bookCoverWrap addCover">{uploading ? <span>Enviando...</span> : <><Plus size={26}/><span>Adicionar PDF</span></>}</div>
+          <div className="bookCoverWrap addCover">{uploading ? <span>{uploadMsg || "Enviando..."}</span> : <><Plus size={26}/><span>Adicionar PDF</span></>}</div>
           <input ref={fileInputRef} type="file" accept="application/pdf" hidden onChange={handleFile}/>
           <input ref={tempFileInputRef} type="file" accept="application/pdf" hidden
             onChange={(e)=>{ const f=e.target.files?.[0]; e.target.value=""; if (f) setTempFile(f); }}/>
@@ -9244,6 +9291,7 @@ function StudyPdfShelf({ entity, session, flashcards, groupsEntity, studyGoals, 
   const [openingPdfId, setOpeningPdfId] = useState(null);
   const [whiteboardLibraryOpen, setWhiteboardLibraryOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadMsg, setUploadMsg] = useState("");
   const [dragId, setDragId] = useState(null);
   const [dragOverGroupId, setDragOverGroupId] = useState(null);
   const [chooserOpen, setChooserOpen] = useState(false);
@@ -9272,13 +9320,15 @@ function StudyPdfShelf({ entity, session, flashcards, groupsEntity, studyGoals, 
       // de rede) e guarda junto no banco — ver comentário equivalente em
       // BookShelf.handleFile. Pulado no modo "Capas geradas".
       const cover_thumb = generatedCovers ? null : await renderCoverThumbFromDoc(doc).catch(() => null);
-      const filePath = await uploadStudyPdfFile(session.user.id, id, file);
+      const sendOpts = { onProgress: setUploadMsg, confirmFn: ({ sizeMB }) => window.confirm(`Esse PDF tem ${sizeMB} MB e passa do limite de envio do armazenamento (cerca de 50 MB por arquivo).\n\nPosso comprimir as páginas (as imagens perdem um pouco de qualidade e texto selecionável, se houver, deixa de existir) e enviar. Continuar?`) };
+      const filePath = await uploadStudyPdfFile(session.user.id, id, file, sendOpts);
       await add({ id, title, file_path: filePath, total_pages: totalPages, current_page: 1, favorite_pages: [], important_pages: [], favorite_excerpts: [], notes: "", drawings: {}, group_id: currentGroupId, cover_thumb });
     } catch (err) {
       console.error(err);
       alert("Não foi possível enviar o PDF: " + (err.message || err));
     } finally {
       setUploading(false);
+      setUploadMsg("");
     }
   };
 
@@ -9469,7 +9519,7 @@ function StudyPdfShelf({ entity, session, flashcards, groupsEntity, studyGoals, 
       )}
       <div className="shelf" onClick={()=>setOpenMenuId(null)}>
         <div className="bookTile addTile" onClick={()=>setChooserOpen(true)}>
-          <div className="bookCoverWrap addCover">{uploading ? <span>Enviando...</span> : <><Plus size={26}/><span>Adicionar PDF</span></>}</div>
+          <div className="bookCoverWrap addCover">{uploading ? <span>{uploadMsg || "Enviando..."}</span> : <><Plus size={26}/><span>Adicionar PDF</span></>}</div>
           <input ref={fileInputRef} type="file" accept="application/pdf" hidden onChange={handleFile}/>
           <input ref={tempFileInputRef} type="file" accept="application/pdf" hidden
             onChange={(e)=>{ const f=e.target.files?.[0]; e.target.value=""; if (f) setTempFile(f); }}/>

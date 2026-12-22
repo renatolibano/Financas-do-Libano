@@ -1,6 +1,6 @@
 import { supabase } from "./supabaseClient";
 import { downloadPdfCached, invalidatePdfCache } from "./pdfCache";
-import { optimizePdfBlob } from "./pdfOptimize";
+import { optimizePdfBlob, isSizeLimitError, uploadCompressed } from "./pdfOptimize";
 import { idbGet, idbSet } from "./idbStorage";
 
 const BUCKET = "study_pdfs";
@@ -13,13 +13,13 @@ export function studyPdfFilePath(userId, pdfId) {
   return `${userId}/${pdfId}.pdf`;
 }
 
-export async function uploadStudyPdfFile(userId, pdfId, file) {
+export async function uploadStudyPdfFile(userId, pdfId, file, opts = {}) {
   const path = studyPdfFilePath(userId, pdfId);
   const optimized = await optimizePdfBlob(file);
-  const { error } = await supabase.storage.from(BUCKET).upload(path, optimized || file, {
-    contentType: "application/pdf",
-    upsert: true,
-  });
+  const sendUpload = (blob) => supabase.storage.from(BUCKET).upload(path, blob, { contentType: "application/pdf", upsert: true });
+  let { error } = await sendUpload(optimized || file);
+  // O Storage recusa arquivos acima do limite: oferece comprimir as páginas e tenta de novo.
+  if (error && isSizeLimitError(error)) ({ error } = await uploadCompressed(sendUpload, file, opts));
   if (error) throw error;
   // O arquivo mudou de conteúdo — descarta a cópia local antiga pra não
   // servir a versão desatualizada nesta mesma sessão.

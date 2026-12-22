@@ -29,6 +29,7 @@ Teste sem publicar: aba **Actions > Gerar APK Android > Run workflow**. O APK fi
 - **Notificações:** lembretes com hora (inclusive recorrentes) são agendados no próprio Android e tocam com o app fechado. Na primeira vez o Android pede permissão.
 - **Audiolivros:** tocam com a tela apagada e têm controles na notificação.
 - **Atualização:** o app confere a última release ao abrir.
+- **Biometria:** em Configurações › *Bloqueio por biometria* o app passa a pedir digital ou rosto (ou o PIN/padrão do celular) ao abrir e ao voltar depois de 30 s fora (ajustável em "Trancar sozinho após"). Funciona com ou sem o PIN do app. **Precisa de um APK novo**: publique uma tag nova (ex.: `v1.1.0`), porque o plugin é código nativo e não chega só com a atualização do site.
 - **Redefinir senha:** o link do e-mail abre o site (`https://libanoapp.pages.dev`), não o app.
 
 ## Limitações conhecidas

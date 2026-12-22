@@ -12,6 +12,7 @@
     "test:financas": "node tests/test-finance-calc.mjs && node tests/test-finance-analysis.mjs"
   },
   "dependencies": {
+    "@aparajita/capacitor-biometric-auth": "^8.0.2",
     "@capacitor/android": "^6.2.3",
     "@capacitor/app": "^6.0.3",
     "@capacitor/browser": "^6.0.6",
