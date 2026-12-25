@@ -334,16 +334,26 @@ export const printNative = (title) => registerPlugin("FileSaver").printPage({ ti
 // Todo download feito por <a download href="blob:..."> (Word, backup, áudios, prints, receitas...) passa a ser salvo em
 // Downloads no app Android, sem precisar mexer em cada tela.
 function installNativeDownloads() {
-  const orig = HTMLAnchorElement.prototype.click;
+  // Devolve true se tratou o download (e então o clique não deve seguir para o WebView, que ignora blobs).
+  const handle = (a) => {
+    if (!(a.hasAttribute("download") && String(a.href).startsWith("blob:"))) return false;
+    const name = a.download || "arquivo";
+    fetch(a.href).then((r) => r.blob()).then((b) => saveBlobNative(b, name)).then((res) => {
+      if (res?.saved) alert(`Salvo em Downloads: ${name}`);
+    }).catch((e) => alert("Não foi possível salvar o arquivo: " + (e?.message || e)));
+    return true;
+  };
+  const origClick = HTMLAnchorElement.prototype.click;
   HTMLAnchorElement.prototype.click = function () {
-    if (this.hasAttribute("download") && String(this.href).startsWith("blob:")) {
-      const name = this.download || "arquivo";
-      fetch(this.href).then((r) => r.blob()).then((b) => saveBlobNative(b, name)).then((res) => {
-        if (res?.saved) alert(`Salvo em Downloads: ${name}`);
-      }).catch((e) => alert("Não foi possível salvar o arquivo: " + (e?.message || e)));
-      return;
-    }
-    return orig.apply(this, arguments);
+    if (handle(this)) return;
+    return origClick.apply(this, arguments);
+  };
+  // O jsPDF (doc.save: PDF de notas, receitas, quadro, Word...) não chama a.click(): dispara um MouseEvent("click")
+  // com dispatchEvent. Sem isto esses PDFs não baixavam no APK.
+  const origDispatch = HTMLAnchorElement.prototype.dispatchEvent;
+  HTMLAnchorElement.prototype.dispatchEvent = function (ev) {
+    if (ev && ev.type === "click" && handle(this)) return true;
+    return origDispatch.apply(this, arguments);
   };
 }
 if (isNative) installNativeDownloads();
